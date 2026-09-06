@@ -3,6 +3,7 @@
 This repository contains the basic project structure for the application.
 
 ## Folders
+
 - app/
 - assets/
 - output/
