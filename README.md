@@ -6,15 +6,16 @@ music, apply effects, and generate polished short-form edits.
 
 The project is being built progressively through small checkpoints. The
 current stage is **Stage 1: Beat-Sync Foundation**, and this repository is at
-**Checkpoint 1.1: Python Project Foundation**.
+**Checkpoint 1.2: FFmpeg Integration Foundation**.
 
-## Checkpoint 1.1
+## Checkpoint 1.2
 
-This checkpoint establishes the minimal Python project structure, a Python
-virtual environment, a runnable entry point, and directories for future audio,
-video, output, and test files. The current implementation intentionally does
-not include beat detection, audio or video analysis, AI, FFmpeg, rendering,
-effects, transitions, or other future-stage functionality.
+This checkpoint adds a small standard-library module that resolves FFmpeg
+through the system `PATH`, runs `ffmpeg -version`, captures its output, checks
+the return code, and reports a missing executable without an uncontrolled
+traceback. The current implementation intentionally does not include beat
+detection, audio or video analysis, AI, editing, rendering, effects,
+transitions, or other future-stage functionality.
 
 ## Setup on Windows
 
@@ -52,7 +53,8 @@ From the project root:
 py app\main.py
 ```
 
-The application currently prints a startup confirmation and exits.
+The application checks FFmpeg availability, prints the resolved executable, and
+reports whether the version command succeeded.
 
 ## Project Structure
 
