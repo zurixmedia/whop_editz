@@ -1,7 +1,15 @@
 __pycache__/
-*.pyc
-*.pyo
+*.py[cod]
 .env
+.env.*
 .venv/
 venv/
 .DS_Store
+
+# Keep directory markers while ignoring generated output and local media.
+output/*
+!output/.gitkeep
+assets/audio/*
+!assets/audio/.gitkeep
+assets/video/*
+!assets/video/.gitkeep

@@ -1,5 +1,5 @@
 def main():
-    print("Hello from app.main")
+    print("WHOP has started successfully.")
 
 
 if __name__ == "__main__":
