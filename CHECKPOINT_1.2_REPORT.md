@@ -1,45 +1,58 @@
-# WHOP Checkpoint 1.3 Report
+# WHOP Checkpoint 1.4 Report
 
-> Temporary checkpoint report. This file replaces the previous Checkpoint 1.2 report and can be deleted later.
+> Temporary checkpoint report. This file replaces the previous Checkpoint 1.3 report and can be deleted later.
 
 ## Task
 
-Checkpoint 1.3 teaches WHOP to locate and inspect the real audio file in
-`assets/audio/` using the FFprobe executable supplied by the system FFmpeg
-installation.
+Checkpoint 1.4 adds local audio analysis and basic beat detection for the real
+file `assets/audio/dreams.mp3`.
 
-The exact audio filename discovered before implementation was:
+The implemented pipeline is:
 
 ```text
-assets/audio/dreams.mp3
+audio file -> librosa audio loading -> beat analysis -> structured beat data
 ```
 
-The scope was limited to:
+Scope was limited to beat detection and the supporting audio-analysis
+foundation. No video processing, clip selection, clip cutting, timeline
+generation, effects, transitions, AI, rendering, or Checkpoint 1.5
+functionality was added.
 
-- Resolving FFprobe through the system `PATH`
-- Invoking FFprobe with Python's standard-library `subprocess` module
-- Requesting machine-readable JSON output
-- Extracting basic audio metadata
-- Handling missing files, missing FFprobe, and invalid/unreadable media gracefully
-- Keeping the existing FFmpeg startup check working
+## Dependency
 
-No beat detection, BPM detection, onset detection, waveform generation, audio
-feature extraction, video processing, clip cutting, timeline generation,
-effects, transitions, AI, rendering, or Checkpoint 1.4 functionality was added.
+The direct dependency is:
+
+```text
+librosa==1.0.0
+```
+
+`librosa` was selected because it provides local audio loading, tempo
+estimation, and beat tracking through `librosa.beat.beat_track()` without
+requiring a cloud service or GPU. It was evaluated before installation on the
+project's Python `3.14.7` environment.
+
+Compatibility verification succeeded. Pip resolved Python 3.14-compatible
+wheels for the scientific stack, including `numpy`, `scipy`, `numba`, and
+`llvmlite`. The dependency was installed both for the interpreter used by
+`py app\main.py` and in `.venv`.
+
+Only `librosa` was added directly to `requirements.txt`; its required packages
+are transitive dependencies.
 
 ## Files Created
 
-- `app/audio_inspector.py`
-- No new test file was required; `tests/test_ffmpeg.py` was extended with the audio inspection tests.
+- `app/beat_detector.py`
+
+No new test file was needed. The existing `tests/test_ffmpeg.py` was extended
+with beat-detection tests.
 
 ## Files Modified
 
+- `requirements.txt`
 - `app/main.py`
 - `tests/test_ffmpeg.py`
 - `README.md`
-- `CHECKPOINT_1.2_REPORT.md` was replaced with this Checkpoint 1.3 report.
-
-`requirements.txt` remains empty. No third-party dependencies were added.
+- `CHECKPOINT_1.2_REPORT.md` was replaced with this Checkpoint 1.4 report.
 
 ## Application Output
 
@@ -63,185 +76,174 @@ Codec: mp3
 Sample rate: 44100 Hz
 Channels: 2
 Bitrate: 320000 bps
+Beat analysis: OK
+Tempo: 139.67 BPM
+Detected beats: 640
+First beat timestamps: [0.6617687074829932, 1.0913378684807256, 1.5209070294784581, 1.9504761904761905, 2.380045351473923]
 ```
 
-## FFprobe Module
+## Beat Detector
 
-The new module at `app/audio_inspector.py`:
+The new module at `app/beat_detector.py`:
 
 ```python
-"""Inspect audio media with FFprobe and return simple structured metadata."""
+"""Detect basic musical beats from an audio file with librosa."""
 
 from dataclasses import dataclass
-import json
 from pathlib import Path
-import shutil
-import subprocess
 
 
 @dataclass
-class AudioMetadata:
-    """Basic metadata extracted from an audio file."""
-
-    filename: str
-    format_name: str | None
-    duration_seconds: float | None
-    codec: str | None
-    sample_rate: int | None
-    channels: int | None
-    bitrate: int | None
-
-
-@dataclass
-class AudioInspectionResult:
-    """The result of attempting to inspect an audio file."""
+class BeatAnalysisResult:
+    """The result of attempting to detect beats in an audio file."""
 
     success: bool
-    ffprobe_available: bool
-    audio_file_found: bool
-    metadata: AudioMetadata | None
+    audio_file: str
+    tempo_bpm: float | None
+    beat_times: list[float]
+    beat_count: int
     error: str
 
 
-def inspect_audio_file(
-    audio_path: str | Path,
-    ffprobe_name: str = "ffprobe",
-) -> AudioInspectionResult:
-    """Inspect one audio file with FFprobe's machine-readable JSON output."""
+def analyze_beats(audio_path: str | Path) -> BeatAnalysisResult:
+    """Load an audio file and return its estimated tempo and beat timestamps."""
     file_path = Path(audio_path)
+    empty_beats: list[float] = []
 
     if not file_path.is_file():
-        return AudioInspectionResult(
+        return BeatAnalysisResult(
             success=False,
-            ffprobe_available=shutil.which(ffprobe_name) is not None,
-            audio_file_found=False,
-            metadata=None,
+            audio_file=str(file_path),
+            tempo_bpm=None,
+            beat_times=empty_beats,
+            beat_count=0,
             error=f"Audio file not found: {file_path}",
         )
 
-    ffprobe_path = shutil.which(ffprobe_name)
-    if ffprobe_path is None:
-        return AudioInspectionResult(
-            success=False,
-            ffprobe_available=False,
-            audio_file_found=True,
-            metadata=None,
-            error=f"FFprobe executable not found on PATH: {ffprobe_name}",
-        )
-
-    command = [
-        ffprobe_path,
-        "-v",
-        "error",
-        "-print_format",
-        "json",
-        "-show_format",
-        "-show_streams",
-        str(file_path),
-    ]
-
     try:
-        completed_process = subprocess.run(
-            command,
-            capture_output=True,
-            text=True,
-            check=False,
-        )
-    except FileNotFoundError:
-        return AudioInspectionResult(
+        import librosa
+    except ImportError:
+        return BeatAnalysisResult(
             success=False,
-            ffprobe_available=False,
-            audio_file_found=True,
-            metadata=None,
-            error=f"FFprobe executable could not be started: {ffprobe_path}",
-        )
-
-    if completed_process.returncode != 0:
-        return AudioInspectionResult(
-            success=False,
-            ffprobe_available=True,
-            audio_file_found=True,
-            metadata=None,
-            error=completed_process.stderr.strip() or "FFprobe could not inspect the audio file.",
+            audio_file=str(file_path),
+            tempo_bpm=None,
+            beat_times=empty_beats,
+            beat_count=0,
+            error="The librosa dependency is not installed.",
         )
 
     try:
-        probe_data = json.loads(completed_process.stdout)
-        format_data = probe_data.get("format", {})
-        audio_stream = next(
-            stream
-            for stream in probe_data.get("streams", [])
-            if stream.get("codec_type") == "audio"
+        audio_samples, sample_rate = librosa.load(file_path, sr=None, mono=True)
+        tempo, beat_frames = librosa.beat.beat_track(
+            y=audio_samples,
+            sr=sample_rate,
         )
-    except (json.JSONDecodeError, StopIteration):
-        return AudioInspectionResult(
+        beat_times_array = librosa.frames_to_time(beat_frames, sr=sample_rate)
+        beat_times = [float(timestamp) for timestamp in beat_times_array]
+        tempo_bpm = _tempo_as_float(tempo)
+    except Exception as error:
+        return BeatAnalysisResult(
             success=False,
-            ffprobe_available=True,
-            audio_file_found=True,
-            metadata=None,
-            error="FFprobe returned no readable audio metadata.",
+            audio_file=str(file_path),
+            tempo_bpm=None,
+            beat_times=empty_beats,
+            beat_count=0,
+            error=f"Audio beat analysis failed: {error}",
         )
 
-    metadata = AudioMetadata(
-        filename=file_path.name,
-        format_name=format_data.get("format_name"),
-        duration_seconds=_as_float(format_data.get("duration")),
-        codec=audio_stream.get("codec_name"),
-        sample_rate=_as_int(audio_stream.get("sample_rate")),
-        channels=_as_int(audio_stream.get("channels")),
-        bitrate=_as_int(audio_stream.get("bit_rate") or format_data.get("bit_rate")),
-    )
-    return AudioInspectionResult(
+    if not _timestamps_are_valid(beat_times):
+        return BeatAnalysisResult(
+            success=False,
+            audio_file=str(file_path),
+            tempo_bpm=tempo_bpm,
+            beat_times=beat_times,
+            beat_count=len(beat_times),
+            error="Beat analysis returned invalid timestamps.",
+        )
+
+    return BeatAnalysisResult(
         success=True,
-        ffprobe_available=True,
-        audio_file_found=True,
-        metadata=metadata,
+        audio_file=str(file_path),
+        tempo_bpm=tempo_bpm,
+        beat_times=beat_times,
+        beat_count=len(beat_times),
         error="",
     )
 
 
-def _as_float(value: object) -> float | None:
-    """Convert optional FFprobe numeric text to a float."""
+def _tempo_as_float(tempo: object) -> float | None:
+    """Convert librosa's tempo result to one readable numeric value."""
     try:
-        return float(value) if value is not None else None
-    except (TypeError, ValueError):
+        if hasattr(tempo, "item"):
+            return float(tempo.item())
+        if hasattr(tempo, "__len__"):
+            return float(tempo[0])
+        return float(tempo)
+    except (IndexError, TypeError, ValueError):
         return None
 
 
-def _as_int(value: object) -> int | None:
-    """Convert optional FFprobe numeric text to an integer."""
-    try:
-        return int(value) if value is not None else None
-    except (TypeError, ValueError):
-        return None
+def _timestamps_are_valid(beat_times: list[float]) -> bool:
+    """Check that timestamps are non-negative and chronologically ordered."""
+    if any(timestamp < 0 for timestamp in beat_times):
+        return False
+    return all(
+        earlier <= later
+        for earlier, later in zip(beat_times, beat_times[1:])
+    )
 ```
 
-## Metadata Extracted
+The detector uses `librosa.load()` to load the real audio samples, then
+`librosa.beat.beat_track()` to estimate tempo and locate beat frames. Those
+frames are converted into seconds with `librosa.frames_to_time()`. Beat
+timestamps are preserved as floating-point values and are not aggressively
+rounded.
 
-| Field            | Value                |
-| ---------------- | -------------------- |
-| Filename         | `dreams.mp3`         |
-| Format/container | `mp3`                |
-| Duration         | `281.574943` seconds |
-| Audio codec      | `mp3`                |
-| Sample rate      | `44100` Hz           |
-| Channels         | `2`                  |
-| Bitrate          | `320000` bps         |
+Normal expected failures return a `BeatAnalysisResult` with `success=False` and
+an explanatory `error`; they do not produce an uncontrolled traceback.
 
-Optional values are represented as `None` when FFprobe does not provide them.
-No metadata values are invented.
+## Detected Results
+
+| Field               | Value                        |
+| ------------------- | ---------------------------- |
+| Audio file          | `assets/audio/dreams.mp3`    |
+| Duration            | `281.574943` seconds         |
+| Estimated tempo     | `139.67 BPM`                 |
+| Detected beat count | `640`                        |
+| First beat          | `0.6617687074829932` seconds |
+| Second beat         | `1.0913378684807256` seconds |
+| Third beat          | `1.5209070294784581` seconds |
+| Fourth beat         | `1.9504761904761905` seconds |
+| Fifth beat          | `2.380045351473923` seconds  |
+
+The timestamps were generated from the real audio. No expected beat timestamps
+were hard-coded.
+
+## Sanity Checks
+
+The real result passed these checks:
+
+- Beat count is greater than zero.
+- Beat count equals the number of returned timestamps.
+- Every timestamp is numeric.
+- No timestamp is negative.
+- Timestamps are ordered chronologically.
+- The latest timestamp is within the inspected audio duration.
 
 ## Tests
 
-The existing standard-library test file `tests/test_ffmpeg.py` now covers:
+The standard-library `unittest` suite now covers:
 
-1. FFprobe can be invoked through PATH by inspecting the real audio file.
-2. The real `dreams.mp3` file can be inspected successfully.
-3. Basic metadata fields are returned.
-4. A missing audio file is handled gracefully.
-5. A missing FFprobe executable is handled gracefully.
-6. The existing FFmpeg integration remains successful.
-7. A missing FFmpeg executable remains handled gracefully.
+1. Real `dreams.mp3` beat analysis.
+2. Successful beat analysis.
+3. Returned tempo/BPM.
+4. Returned beat timestamps.
+5. Numeric timestamps.
+6. Chronological timestamps.
+7. Beat-count consistency.
+8. Missing audio handling.
+9. Invalid audio handling.
+10. Existing FFmpeg and FFprobe/audio-inspection behavior.
 
 Command:
 
@@ -252,12 +254,14 @@ py -m unittest discover -s tests -v
 Result:
 
 ```text
-Ran 7 tests in 1.021s
+Ran 12 tests in 27.303s
 
 OK
 ```
 
-All seven tests passed.
+All twelve tests passed. The invalid-audio test may display decoder notes from
+librosa's underlying loader, but the failure is captured and the test passes as
+expected.
 
 ## Verification Commands
 
@@ -272,56 +276,55 @@ git diff --check
 git status --short --untracked-files=all
 ```
 
-Detected versions:
+Additional dependency checks:
+
+```powershell
+py -m pip install -r requirements.txt
+.venv\Scripts\python.exe -m pip install -r requirements.txt
+.venv\Scripts\python.exe -c "import librosa; print(librosa.__version__)"
+```
+
+Results:
 
 ```text
 Python 3.14.7
-ffmpeg version 9.0.1-essentials_build-www.gyan.dev
-ffprobe version 9.0.1-essentials_build-www.gyan.dev
+FFmpeg 9.0.1
+FFprobe 9.0.1
+librosa 1.0.0
 ```
 
-FFprobe was resolved through PATH. The implementation does not hard-code
-`C:\ffmpeg\bin\ffprobe.exe`.
+`git diff --check` passed with no whitespace errors.
 
 ## Git Status
 
-Expected status after this checkpoint:
+Expected final status:
 
 ```text
  M CHECKPOINT_1.2_REPORT.md
  M README.md
  M app/main.py
+ M requirements.txt
  M tests/test_ffmpeg.py
-?? app/audio_inspector.py
+?? app/beat_detector.py
 ```
 
-## Git Diff Check
+## Python Learning Concepts
 
-Command:
-
-```powershell
-git diff --check
-```
-
-Result: no whitespace errors reported.
-
-## Python Concepts Introduced
-
-- `pathlib.Path` represents the audio path and provides readable file checks and filenames.
-- `subprocess.run()` starts FFprobe from Python.
-- The command is passed as a list of arguments, so Python does not construct a shell command string and does not use `shell=True`.
-- FFprobe JSON output is decoded with the standard-library `json` module into dictionaries.
-- Dataclasses provide small, readable structures for metadata and inspection results.
-- Return codes identify whether FFprobe succeeded.
-- Exceptions and explicit checks handle missing executables, missing files, invalid media, and unreadable metadata without uncontrolled tracebacks.
+- A third-party package is imported inside the analysis function so a missing dependency can be reported cleanly.
+- Functions group individual tasks such as loading audio, converting tempo, and validating timestamps.
+- Lists store the ordered floating-point beat timestamps.
+- Dataclasses provide readable structures for analysis results.
+- Numeric data represents BPM and seconds.
+- Loops and comprehensions convert beat-frame results into timestamp values and validate order.
+- Audio-analysis libraries represent time as sample positions or frames; `librosa.frames_to_time()` converts frame positions into seconds.
+- Beat timestamps are generated by the detector from the audio signal rather than manually supplied.
 
 ## Architectural Decisions
 
-- FFprobe inspection is isolated in one small module.
-- The module accepts an optional executable name so missing-FFprobe behavior can be tested without mocking the successful integration.
-- Metadata fields remain simple and optional values use `None`.
-- The application performs inspection only; it does not analyze beats or process media.
-- No third-party dependencies were added.
-- This report file was replaced in place per the project reporting workflow and remains temporary.
+- Beat detection is isolated in `app/beat_detector.py`, separate from FFmpeg invocation and FFprobe metadata inspection.
+- `librosa==1.0.0` is the only direct dependency and was verified on Python 3.14.7.
+- The detector accepts a path and returns structured data without creating timelines or editing media.
+- Optional failure values use `None`, an empty timestamp list, and a readable error string.
+- This report replaces the prior checkpoint report in place according to the project reporting workflow and remains temporary.
 
-Checkpoint 1.3 is complete. Work stops here and does not proceed to Checkpoint 1.4.
+Checkpoint 1.4 is complete. Work stops here and does not proceed to Checkpoint 1.5.

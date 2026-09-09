@@ -1,6 +1,7 @@
 from pathlib import Path
 
 from audio_inspector import inspect_audio_file
+from beat_detector import analyze_beats
 from ffmpeg import run_ffmpeg_version
 
 
@@ -35,6 +36,15 @@ def main():
         print(f"Bitrate: {metadata.bitrate} bps")
     else:
         print(f"Audio inspection failed: {inspection.error}")
+
+    beat_analysis = analyze_beats(audio_path)
+    if beat_analysis.success:
+        print("Beat analysis: OK")
+        print(f"Tempo: {beat_analysis.tempo_bpm:.2f} BPM")
+        print(f"Detected beats: {beat_analysis.beat_count}")
+        print(f"First beat timestamps: {beat_analysis.beat_times[:5]}")
+    else:
+        print(f"Beat analysis failed: {beat_analysis.error}")
 
 
 if __name__ == "__main__":

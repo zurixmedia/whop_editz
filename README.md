@@ -6,15 +6,14 @@ music, apply effects, and generate polished short-form edits.
 
 The project is being built progressively through small checkpoints. The
 current stage is **Stage 1: Beat-Sync Foundation**, and this repository is at
-**Checkpoint 1.3: Load and Inspect an Audio File**.
+**Checkpoint 1.4: Audio Analysis and Basic Beat Detection**.
 
-## Checkpoint 1.3
+## Checkpoint 1.4
 
-This checkpoint adds a small standard-library module that resolves FFprobe
-through the system `PATH`, inspects `assets/audio/dreams.mp3` using JSON output,
-and returns basic audio metadata. The current implementation intentionally does
-not include beat detection, BPM detection, waveform generation, audio feature
-extraction, video processing, editing, rendering, effects, transitions, AI, or
+This checkpoint adds a small `librosa`-based module that loads
+`assets/audio/dreams.mp3`, estimates tempo, and returns basic beat timestamps.
+The current implementation intentionally does not include video processing,
+clip selection, timeline generation, effects, transitions, AI, rendering, or
 other future-stage functionality.
 
 ## Setup on Windows
@@ -54,7 +53,7 @@ py app\main.py
 ```
 
 The application checks FFmpeg availability, inspects the test audio file with
-FFprobe, and prints the extracted metadata.
+FFprobe, performs basic beat analysis, and prints a small sample of timestamps.
 
 ## Project Structure
 
