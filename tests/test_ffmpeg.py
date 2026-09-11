@@ -11,6 +11,7 @@ from app.ffmpeg import run_ffmpeg_version
 from app.ffmpeg import FFmpegResult
 from app.audio_inspector import inspect_audio_file
 from app.video_inspector import inspect_video_file
+from app.video_inspector import validate_video_decodes
 from app.video_timeline import build_video_timeline
 from app.timeline_alignment import align_beats_to_video
 from app.edit_plan import build_edit_plan
@@ -196,6 +197,45 @@ class VideoInspectionTests(unittest.TestCase):
         self.assertFalse(result.success)
         self.assertTrue(result.video_file_found)
         self.assertIn("video", result.error.lower())
+
+
+class VideoDecodeValidationTests(unittest.TestCase):
+    def test_real_video_decodes_into_frames(self):
+        result = validate_video_decodes(VIDEO_PATH)
+
+        self.assertTrue(result.success)
+        self.assertTrue(result.ffmpeg_available)
+        self.assertGreaterEqual(result.decoded_frames, 1)
+        self.assertIn("frame", result.error.lower())
+
+    def test_missing_video_is_rejected_before_decode(self):
+        result = validate_video_decodes(Path("assets/video/missing.mp4"))
+
+        self.assertFalse(result.success)
+        self.assertFalse(result.video_file_found)
+        self.assertIn("not found", result.error.lower())
+
+    def test_missing_ffmpeg_is_handled_gracefully(self):
+        result = validate_video_decodes(VIDEO_PATH, "definitely-missing-ffmpeg-executable")
+
+        self.assertFalse(result.success)
+        self.assertTrue(result.video_file_found)
+        self.assertFalse(result.ffmpeg_available)
+        self.assertIn("not found", result.error.lower())
+
+    def test_invalid_video_decode_fails(self):
+        with tempfile.NamedTemporaryFile(suffix=".mp4", delete=False) as temporary_file:
+            temporary_file.write(b"not a valid video file")
+            invalid_video_path = Path(temporary_file.name)
+
+        try:
+            result = validate_video_decodes(invalid_video_path)
+        finally:
+            invalid_video_path.unlink()
+
+        self.assertFalse(result.success)
+        self.assertTrue(result.video_file_found)
+        self.assertIn("decode", result.error.lower())
 
 
 class VideoTimelineTests(unittest.TestCase):
@@ -675,6 +715,8 @@ class ClipExtractionTests(unittest.TestCase):
         return source
 
     def _create_output_on_run(self, command, **kwargs):
+        if command[-1] == "-":
+            return subprocess.CompletedProcess(command, 0, "", "")
         Path(command[-1]).write_bytes(b"extracted fixture")
         return subprocess.CompletedProcess(command, 0, "", "")
 
@@ -692,12 +734,16 @@ class ClipExtractionTests(unittest.TestCase):
             self.assertTrue(result.success)
             self.assertIsNone(result.error)
             self.assertTrue(output.is_file())
-            command = run_mock.call_args.args[0]
-            self.assertIsInstance(command, list)
-            self.assertIn("-ss", command)
-            self.assertIn("-t", command)
-            self.assertIn("-map", command)
-            self.assertIn("-n", command)
+            extract_command = next(
+                call.args[0]
+                for call in run_mock.call_args_list
+                if isinstance(call.args[0], list) and "-ss" in call.args[0] and "-t" in call.args[0]
+            )
+            self.assertIsInstance(extract_command, list)
+            self.assertIn("-ss", extract_command)
+            self.assertIn("-t", extract_command)
+            self.assertIn("-map", extract_command)
+            self.assertIn("-n", extract_command)
             self.assertNotIn("shell", run_mock.call_args.kwargs)
 
     def test_missing_source_video(self):
@@ -945,6 +991,8 @@ class ClipAssemblyTests(unittest.TestCase):
         })()
 
     def _run_assembly(self, command, **kwargs):
+        if command[-1] == "-":
+            return subprocess.CompletedProcess(command, 0, "", "")
         output_path = Path(command[-1])
         output_path.write_bytes(b"assembled fixture")
         self.manifest = Path(command[command.index("-i") + 1]).read_text(encoding="utf-8")
@@ -1031,10 +1079,15 @@ class ClipAssemblyTests(unittest.TestCase):
 
             self.assertTrue(result.success)
             self.assertEqual(clips, original)
-            self.assertIsInstance(run_mock.call_args.args[0], list)
+            assembly_command = next(
+                call.args[0]
+                for call in run_mock.call_args_list
+                if isinstance(call.args[0], list) and "-f" in call.args[0] and "concat" in call.args[0]
+            )
+            self.assertIsInstance(assembly_command, list)
             self.assertNotIn("shell", run_mock.call_args.kwargs)
-            self.assertIn("-c", run_mock.call_args.args[0])
-            self.assertIn("copy", run_mock.call_args.args[0])
+            self.assertIn("-c", assembly_command)
+            self.assertIn("copy", assembly_command)
 
 
 class FinalRendererTests(unittest.TestCase):
@@ -1060,6 +1113,8 @@ class FinalRendererTests(unittest.TestCase):
         return FFmpegResult(True, True, "ffmpeg", 0, "ffmpeg version test", "")
 
     def _run_render(self, command, **kwargs):
+        if command[-1] == "-":
+            return subprocess.CompletedProcess(command, 0, "", "")
         Path(command[-1]).write_bytes(b"rendered fixture")
         return subprocess.CompletedProcess(command, 0, "", "")
 
@@ -1083,13 +1138,17 @@ class FinalRendererTests(unittest.TestCase):
 
             self.assertTrue(result.success)
             self.assertEqual(result.final_duration_seconds, 3.0)
-            command = run_mock.call_args.args[0]
-            self.assertIsInstance(command, list)
-            self.assertEqual(command[command.index("-map") + 1], "0:v:0")
-            second_map = command.index("-map", command.index("-map") + 1)
-            self.assertEqual(command[second_map + 1], "1:a:0")
-            self.assertIn("copy", command)
-            self.assertIn("aac", command)
+            render_command = next(
+                call.args[0]
+                for call in run_mock.call_args_list
+                if isinstance(call.args[0], list) and "-map" in call.args[0] and "1:a:0" in call.args[0]
+            )
+            self.assertIsInstance(render_command, list)
+            self.assertEqual(render_command[render_command.index("-map") + 1], "0:v:0")
+            second_map = render_command.index("-map", render_command.index("-map") + 1)
+            self.assertEqual(render_command[second_map + 1], "1:a:0")
+            self.assertIn("copy", render_command)
+            self.assertIn("aac", render_command)
             self.assertNotIn("shell", run_mock.call_args.kwargs)
 
     def test_missing_and_invalid_inputs_are_rejected(self):

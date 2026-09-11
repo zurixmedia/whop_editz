@@ -3,6 +3,7 @@
 from dataclasses import dataclass
 import json
 from pathlib import Path
+import re
 import shutil
 import subprocess
 
@@ -33,6 +34,19 @@ class VideoInspectionResult:
     video_file_found: bool
     metadata: VideoMetadata | None
     error: str
+
+
+@dataclass
+class VideoDecodeValidationResult:
+    """The result of attempting to decode actual video frames with FFmpeg."""
+
+    success: bool
+    video_file: str
+    ffmpeg_available: bool
+    video_file_found: bool = True
+    decoded_frames: int | None = None
+    error: str = ""
+    ffprobe_available: bool = True
 
 
 def inspect_video_file(
@@ -164,6 +178,104 @@ def inspect_video_file(
     )
 
 
+def validate_video_decodes(
+    video_path: str | Path,
+    ffmpeg_name: str = "ffmpeg",
+) -> VideoDecodeValidationResult:
+    """Verify that the video stream can actually be decoded into frames with FFmpeg."""
+    file_path = Path(video_path)
+
+    if not file_path.is_file():
+        return VideoDecodeValidationResult(
+            success=False,
+            video_file=str(file_path),
+            ffmpeg_available=shutil.which(ffmpeg_name) is not None,
+            video_file_found=False,
+            decoded_frames=None,
+            error=f"Video file not found: {file_path}",
+        )
+
+    ffmpeg_path = shutil.which(ffmpeg_name)
+    if ffmpeg_path is None:
+        return VideoDecodeValidationResult(
+            success=False,
+            video_file=str(file_path),
+            ffmpeg_available=False,
+            video_file_found=True,
+            decoded_frames=None,
+            error=f"FFmpeg executable not found on PATH: {ffmpeg_name}",
+        )
+
+    command = [
+        ffmpeg_path,
+        "-hide_banner",
+        "-loglevel",
+        "info",
+        "-i",
+        str(file_path),
+        "-map",
+        "0:v:0",
+        "-f",
+        "null",
+        "-",
+    ]
+
+    try:
+        completed_process = subprocess.run(
+            command,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+    except FileNotFoundError:
+        return VideoDecodeValidationResult(
+            success=False,
+            video_file=str(file_path),
+            ffmpeg_available=False,
+            video_file_found=True,
+            decoded_frames=None,
+            error=f"FFmpeg executable could not be started: {ffmpeg_path}",
+        )
+
+    stderr = completed_process.stderr.strip()
+    stdout = completed_process.stdout.strip()
+    combined_output = (stderr + "\n" + stdout).strip()
+    decoded_frames = _parse_decoded_frame_count(combined_output)
+
+    if completed_process.returncode != 0:
+        error_message = stderr or stdout or "FFmpeg could not decode the video file."
+        return VideoDecodeValidationResult(
+            success=False,
+            video_file=str(file_path),
+            ffmpeg_available=True,
+            video_file_found=True,
+            decoded_frames=decoded_frames,
+            error=f"Video decode failed: {error_message}",
+        )
+
+    if decoded_frames is not None and decoded_frames <= 0:
+        return VideoDecodeValidationResult(
+            success=False,
+            video_file=str(file_path),
+            ffmpeg_available=True,
+            video_file_found=True,
+            decoded_frames=decoded_frames,
+            error=(
+                "Video decode failed: FFmpeg reported success but did not decode any frames from "
+                f"{file_path}."
+            ),
+        )
+
+    return VideoDecodeValidationResult(
+        success=True,
+        video_file=str(file_path),
+        ffmpeg_available=True,
+        video_file_found=True,
+        decoded_frames=decoded_frames,
+        error=f"Video decoded successfully: {decoded_frames or 'unknown'} frames were produced.",
+    )
+
+
 def _as_int(value: object) -> int | None:
     """Convert FFprobe numeric values to integers when valid."""
     try:
@@ -213,3 +325,18 @@ def _parse_frame_rate(value: object) -> float | None:
         return None
 
     return rate if rate > 0 else None
+
+
+def _parse_decoded_frame_count(output: str) -> int | None:
+    """Extract the largest reported frame count from FFmpeg decode output."""
+    if not output:
+        return None
+
+    matches = re.findall(r"frame\s*=\s*(\d+)", output, flags=re.IGNORECASE)
+    if not matches:
+        return None
+
+    try:
+        return max(int(match) for match in matches)
+    except ValueError:
+        return None

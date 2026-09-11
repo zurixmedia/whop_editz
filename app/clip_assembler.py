@@ -16,9 +16,9 @@ except ImportError:  # pragma: no cover
     from ffmpeg import run_ffmpeg_version
 
 try:
-    from .video_inspector import inspect_video_file
+    from .video_inspector import inspect_video_file, validate_video_decodes
 except ImportError:  # pragma: no cover
-    from video_inspector import inspect_video_file
+    from video_inspector import inspect_video_file, validate_video_decodes
 
 
 @dataclass
@@ -138,6 +138,14 @@ def assemble_clips(
             output_text,
             len(normalized_paths),
             "FFmpeg reported success but did not create the output file.",
+        )
+
+    decode_result = validate_video_decodes(output_path, ffmpeg_name=ffmpeg_name)
+    if not decode_result.success:
+        return _failure(
+            output_text,
+            len(normalized_paths),
+            decode_result.error or "Assembled video failed real-frame decode verification.",
         )
 
     inspection = inspect_video_file(output_path)

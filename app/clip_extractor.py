@@ -15,6 +15,11 @@ try:
 except ImportError:  # pragma: no cover
     from ffmpeg import run_ffmpeg_version
 
+try:
+    from .video_inspector import validate_video_decodes
+except ImportError:  # pragma: no cover
+    from video_inspector import validate_video_decodes
+
 
 @dataclass
 class ClipExtractionResult:
@@ -170,6 +175,17 @@ def extract_clip(
             end_seconds,
             duration_seconds,
             "FFmpeg reported success but did not create the output file.",
+        )
+
+    decode_result = validate_video_decodes(output_path, ffmpeg_name=ffmpeg_name)
+    if not decode_result.success:
+        return _failure(
+            source_text,
+            output_text,
+            start_seconds,
+            end_seconds,
+            duration_seconds,
+            decode_result.error or "Generated clip failed real-frame decode verification.",
         )
 
     return ClipExtractionResult(
