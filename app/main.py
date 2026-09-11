@@ -2,6 +2,7 @@ from pathlib import Path
 
 from audio_inspector import inspect_audio_file
 from beat_detector import analyze_beats
+from beat_timeline import build_beat_timeline, get_beat_intervals
 from ffmpeg import run_ffmpeg_version
 
 
@@ -43,6 +44,24 @@ def main():
         print(f"Tempo: {beat_analysis.tempo_bpm:.2f} BPM")
         print(f"Detected beats: {beat_analysis.beat_count}")
         print(f"First beat timestamps: {beat_analysis.beat_times[:5]}")
+
+        try:
+            duration = inspection.metadata.duration_seconds if inspection.metadata else None
+            timeline = build_beat_timeline(beat_analysis, duration)
+        except ValueError as error:
+            print(f"Beat timeline failed: {error}")
+        else:
+            intervals = get_beat_intervals(timeline)
+            print("Beat timeline: OK")
+            print(f"Timeline beats: {len(timeline.beats)}")
+            print(f"Timeline duration: {timeline.duration_seconds} seconds")
+            print(f"Timeline tempo: {timeline.tempo_bpm:.2f} BPM")
+            print("First timeline beats:")
+            for beat in timeline.beats[:5]:
+                print(f"  Beat {beat.index}: {beat.timestamp:.4f}s")
+            print("First beat intervals:")
+            for interval in intervals[:5]:
+                print(f"  {interval:.4f}s")
     else:
         print(f"Beat analysis failed: {beat_analysis.error}")
 

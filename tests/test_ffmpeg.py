@@ -3,6 +3,8 @@ from pathlib import Path
 import tempfile
 
 from app.beat_detector import analyze_beats
+from app.beat_detector import BeatAnalysisResult
+from app.beat_timeline import Beat, BeatTimeline, build_beat_timeline, get_beat_intervals
 from app.ffmpeg import run_ffmpeg_version
 from app.audio_inspector import inspect_audio_file
 
@@ -114,6 +116,91 @@ class BeatDetectionTests(unittest.TestCase):
         self.assertFalse(result.success)
         self.assertEqual(result.beat_count, 0)
         self.assertIn("failed", result.error.lower())
+
+
+class BeatTimelineTests(unittest.TestCase):
+    def test_real_beat_analysis_builds_timeline(self):
+        analysis = analyze_beats(AUDIO_PATH)
+        inspection = inspect_audio_file(AUDIO_PATH)
+        duration = inspection.metadata.duration_seconds if inspection.metadata else None
+
+        timeline = build_beat_timeline(analysis, duration)
+
+        self.assertGreater(len(timeline.beats), 0)
+        self.assertEqual(len(timeline.beats), analysis.beat_count)
+        self.assertEqual(timeline.beats[0].timestamp, analysis.beat_times[0])
+        self.assertEqual([beat.index for beat in timeline.beats], list(range(analysis.beat_count)))
+
+    def test_timeline_preserves_timestamps_and_order(self):
+        analysis = BeatAnalysisResult(
+            success=True,
+            audio_file="test.mp3",
+            tempo_bpm=120.0,
+            beat_times=[0.5, 1.0, 1.75],
+            beat_count=3,
+            error="",
+        )
+
+        timeline = build_beat_timeline(analysis, 2.0)
+
+        self.assertEqual([beat.timestamp for beat in timeline.beats], analysis.beat_times)
+        self.assertEqual(
+            [beat.timestamp for beat in timeline.beats],
+            sorted(beat.timestamp for beat in timeline.beats),
+        )
+
+    def test_beat_intervals_cover_only_consecutive_beats(self):
+        timeline = BeatTimeline(
+            audio_file="test.mp3",
+            duration_seconds=2.0,
+            tempo_bpm=120.0,
+            beats=[Beat(0, 0.5), Beat(1, 1.0), Beat(2, 1.75)],
+        )
+
+        intervals = get_beat_intervals(timeline)
+
+        self.assertEqual(len(intervals), len(timeline.beats) - 1)
+        self.assertTrue(all(isinstance(interval, float) for interval in intervals))
+        self.assertTrue(all(interval >= 0 for interval in intervals))
+        self.assertAlmostEqual(intervals[0], 1.0 - 0.5)
+        self.assertEqual(len(intervals), 2)
+
+    def test_invalid_timestamps_are_rejected(self):
+        for timestamps in ([-0.1, 0.5], [1.0, 0.5]):
+            analysis = BeatAnalysisResult(
+                success=True,
+                audio_file="test.mp3",
+                tempo_bpm=120.0,
+                beat_times=timestamps,
+                beat_count=len(timestamps),
+                error="",
+            )
+
+            with self.assertRaises(ValueError):
+                build_beat_timeline(analysis)
+
+    def test_empty_beats_and_negative_duration_are_rejected(self):
+        empty_analysis = BeatAnalysisResult(
+            success=True,
+            audio_file="test.mp3",
+            tempo_bpm=None,
+            beat_times=[],
+            beat_count=0,
+            error="",
+        )
+        with self.assertRaises(ValueError):
+            build_beat_timeline(empty_analysis)
+
+        valid_analysis = BeatAnalysisResult(
+            success=True,
+            audio_file="test.mp3",
+            tempo_bpm=120.0,
+            beat_times=[0.5],
+            beat_count=1,
+            error="",
+        )
+        with self.assertRaises(ValueError):
+            build_beat_timeline(valid_analysis, -1.0)
 
 
 if __name__ == "__main__":
