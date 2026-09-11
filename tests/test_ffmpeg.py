@@ -10,6 +10,7 @@ from app.audio_inspector import inspect_audio_file
 from app.video_inspector import inspect_video_file
 from app.video_timeline import build_video_timeline
 from app.timeline_alignment import align_beats_to_video
+from app.edit_plan import build_edit_plan
 
 
 AUDIO_PATH = Path(__file__).resolve().parent.parent / "assets" / "audio" / "dreams.mp3"
@@ -245,7 +246,6 @@ class VideoTimelineTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             build_video_timeline(inspection)
 
-    def test_negative_duration_is_rejected(self):
         inspection = inspect_video_file(VIDEO_PATH)
         inspection.metadata.duration_seconds = -1.0
 
@@ -446,6 +446,193 @@ class BeatVideoAlignmentTests(unittest.TestCase):
         align_beats_to_video(beat_timeline, video_timeline)
 
         self.assertEqual([beat.timestamp for beat in beat_timeline.beats], original)
+
+
+class EditPlanTests(unittest.TestCase):
+    def test_normal_segment_generation(self):
+        beat_timeline = BeatTimeline(
+            audio_file="test.mp3",
+            duration_seconds=10.0,
+            tempo_bpm=120.0,
+            beats=[Beat(0, 0.5), Beat(1, 1.5), Beat(2, 2.5)],
+        )
+        video_timeline = build_video_timeline(inspect_video_file(VIDEO_PATH))
+        alignment = align_beats_to_video(beat_timeline, video_timeline)
+
+        plan = build_edit_plan(beat_timeline, video_timeline, alignment)
+
+        self.assertGreater(len(plan.segments), 0)
+        self.assertEqual(plan.video_file, video_timeline.video_file)
+        self.assertEqual(plan.duration_seconds, min(beat_timeline.duration_seconds, video_timeline.duration_seconds))
+        self.assertEqual(len(plan.segments), len(alignment.usable_beats) + 1)
+
+    def test_leading_segment_behavior(self):
+        beat_timeline = BeatTimeline(
+            audio_file="test.mp3",
+            duration_seconds=10.0,
+            tempo_bpm=120.0,
+            beats=[Beat(0, 1.0), Beat(1, 2.0)],
+        )
+        video_timeline = build_video_timeline(inspect_video_file(VIDEO_PATH))
+        alignment = align_beats_to_video(beat_timeline, video_timeline)
+
+        plan = build_edit_plan(beat_timeline, video_timeline, alignment)
+
+        self.assertEqual(plan.segments[0].start_seconds, 0.0)
+        self.assertEqual(plan.segments[0].end_seconds, 1.0)
+        self.assertEqual(plan.segments[0].duration_seconds, 1.0)
+
+    def test_consecutive_beat_segments(self):
+        beat_timeline = BeatTimeline(
+            audio_file="test.mp3",
+            duration_seconds=10.0,
+            tempo_bpm=120.0,
+            beats=[Beat(0, 0.5), Beat(1, 1.5), Beat(2, 2.5)],
+        )
+        video_timeline = build_video_timeline(inspect_video_file(VIDEO_PATH))
+        alignment = align_beats_to_video(beat_timeline, video_timeline)
+
+        plan = build_edit_plan(beat_timeline, video_timeline, alignment)
+
+        self.assertEqual(plan.segments[1].start_seconds, 0.5)
+        self.assertEqual(plan.segments[1].end_seconds, 1.5)
+        self.assertEqual(plan.segments[1].duration_seconds, 1.0)
+
+    def test_final_segment_behavior(self):
+        beat_timeline = BeatTimeline(
+            audio_file="test.mp3",
+            duration_seconds=10.0,
+            tempo_bpm=120.0,
+            beats=[Beat(0, 0.5), Beat(1, 1.5)],
+        )
+        video_timeline = build_video_timeline(inspect_video_file(VIDEO_PATH))
+        alignment = align_beats_to_video(beat_timeline, video_timeline)
+
+        plan = build_edit_plan(beat_timeline, video_timeline, alignment)
+
+        self.assertTrue(any(segment.start_seconds == 1.5 and segment.end_seconds == min(beat_timeline.duration_seconds, video_timeline.duration_seconds) for segment in plan.segments))
+
+    def test_audio_shorter_than_video(self):
+        beat_timeline = BeatTimeline(
+            audio_file="test.mp3",
+            duration_seconds=2.0,
+            tempo_bpm=120.0,
+            beats=[Beat(0, 0.5), Beat(1, 1.5)],
+        )
+        video_timeline = build_video_timeline(inspect_video_file(VIDEO_PATH))
+        alignment = align_beats_to_video(beat_timeline, video_timeline)
+
+        plan = build_edit_plan(beat_timeline, video_timeline, alignment)
+
+        self.assertEqual(plan.duration_seconds, 2.0)
+
+    def test_video_shorter_than_audio(self):
+        beat_timeline = BeatTimeline(
+            audio_file="test.mp3",
+            duration_seconds=500.0,
+            tempo_bpm=120.0,
+            beats=[Beat(0, 0.5), Beat(1, 100.0), Beat(2, 200.0)],
+        )
+        video_timeline = build_video_timeline(inspect_video_file(VIDEO_PATH))
+        alignment = align_beats_to_video(beat_timeline, video_timeline)
+
+        plan = build_edit_plan(beat_timeline, video_timeline, alignment)
+
+        self.assertEqual(plan.duration_seconds, video_timeline.duration_seconds)
+
+    def test_zero_length_segments_are_rejected(self):
+        beat_timeline = BeatTimeline(
+            audio_file="test.mp3",
+            duration_seconds=10.0,
+            tempo_bpm=120.0,
+            beats=[Beat(0, 0.0), Beat(1, 0.0)],
+        )
+        video_timeline = build_video_timeline(inspect_video_file(VIDEO_PATH))
+        alignment = align_beats_to_video(beat_timeline, video_timeline)
+
+        with self.assertRaises(ValueError):
+            build_edit_plan(beat_timeline, video_timeline, alignment)
+
+    def test_unordered_beats_are_rejected(self):
+        beat_timeline = BeatTimeline(
+            audio_file="test.mp3",
+            duration_seconds=10.0,
+            tempo_bpm=120.0,
+            beats=[Beat(0, 1.0), Beat(1, 0.5)],
+        )
+        video_timeline = build_video_timeline(inspect_video_file(VIDEO_PATH))
+
+        with self.assertRaises(ValueError):
+            align_beats_to_video(beat_timeline, video_timeline)
+
+    def test_negative_timestamps_are_rejected(self):
+        beat_timeline = BeatTimeline(
+            audio_file="test.mp3",
+            duration_seconds=10.0,
+            tempo_bpm=120.0,
+            beats=[Beat(0, -0.1), Beat(1, 1.0)],
+        )
+        video_timeline = build_video_timeline(inspect_video_file(VIDEO_PATH))
+
+        with self.assertRaises(ValueError):
+            align_beats_to_video(beat_timeline, video_timeline)
+
+    def test_non_finite_timestamps_are_rejected(self):
+        beat_timeline = BeatTimeline(
+            audio_file="test.mp3",
+            duration_seconds=10.0,
+            tempo_bpm=120.0,
+            beats=[Beat(0, float("nan")), Beat(1, 1.0)],
+        )
+        video_timeline = build_video_timeline(inspect_video_file(VIDEO_PATH))
+
+        with self.assertRaises(ValueError):
+            align_beats_to_video(beat_timeline, video_timeline)
+
+    def test_missing_invalid_duration_is_rejected(self):
+        beat_timeline = BeatTimeline(
+            audio_file="test.mp3",
+            duration_seconds=None,
+            tempo_bpm=120.0,
+            beats=[Beat(0, 0.5), Beat(1, 1.5)],
+        )
+        video_timeline = build_video_timeline(inspect_video_file(VIDEO_PATH))
+        alignment = align_beats_to_video(beat_timeline, video_timeline)
+
+        with self.assertRaises(ValueError):
+            build_edit_plan(beat_timeline, video_timeline, alignment)
+
+    def test_empty_aligned_beats_are_rejected(self):
+        beat_timeline = BeatTimeline(
+            audio_file="test.mp3",
+            duration_seconds=10.0,
+            tempo_bpm=120.0,
+            beats=[],
+        )
+        video_timeline = build_video_timeline(inspect_video_file(VIDEO_PATH))
+
+        with self.assertRaises(ValueError):
+            build_edit_plan(beat_timeline, video_timeline, align_beats_to_video(beat_timeline, video_timeline))
+
+    def test_input_objects_are_not_mutated(self):
+        beat_timeline = BeatTimeline(
+            audio_file="test.mp3",
+            duration_seconds=10.0,
+            tempo_bpm=120.0,
+            beats=[Beat(0, 0.5), Beat(1, 1.5)],
+        )
+        video_timeline = build_video_timeline(inspect_video_file(VIDEO_PATH))
+        alignment = align_beats_to_video(beat_timeline, video_timeline)
+
+        original_audio_duration = beat_timeline.duration_seconds
+        original_video_duration = video_timeline.duration_seconds
+        original_alignment = [beat.timestamp for beat in alignment.usable_beats]
+
+        build_edit_plan(beat_timeline, video_timeline, alignment)
+
+        self.assertEqual(beat_timeline.duration_seconds, original_audio_duration)
+        self.assertEqual(video_timeline.duration_seconds, original_video_duration)
+        self.assertEqual([beat.timestamp for beat in alignment.usable_beats], original_alignment)
 
 
 class BeatTimelineTests(unittest.TestCase):

@@ -3,6 +3,7 @@ from pathlib import Path
 from audio_inspector import inspect_audio_file
 from beat_detector import analyze_beats
 from beat_timeline import build_beat_timeline, get_beat_intervals
+from edit_plan import build_edit_plan
 from ffmpeg import run_ffmpeg_version
 from timeline_alignment import align_beats_to_video
 from video_inspector import inspect_video_file
@@ -93,7 +94,8 @@ def main():
             print(f"Duration: {timeline.duration_seconds:.2f}s")
 
             try:
-                alignment = align_beats_to_video(beat_timeline=build_beat_timeline(beat_analysis, inspection.metadata.duration_seconds), video_timeline=timeline)
+                beat_timeline = build_beat_timeline(beat_analysis, inspection.metadata.duration_seconds)
+                alignment = align_beats_to_video(beat_timeline=beat_timeline, video_timeline=timeline)
             except ValueError as error:
                 print(f"Beat/video alignment failed: {error}")
             else:
@@ -104,6 +106,22 @@ def main():
                 print(f"Video duration: {alignment.video_duration_seconds:.2f}s")
                 for index, beat in enumerate(alignment.usable_beats[:5]):
                     print(f"Aligned beat {index}: {beat.timestamp:.2f}s")
+
+                try:
+                    edit_plan = build_edit_plan(beat_timeline, timeline, alignment)
+                except ValueError as error:
+                    print(f"Edit plan failed: {error}")
+                else:
+                    print("Edit plan: OK")
+                    print(f"Usable duration: {edit_plan.duration_seconds:.2f}s")
+                    print(f"Aligned beats: {len(alignment.usable_beats)}")
+                    print(f"Segments: {len(edit_plan.segments)}")
+                    print("First segments:")
+                    for segment in edit_plan.segments[:5]:
+                        print(
+                            f"Segment {segment.index}: {segment.start_seconds:.2f}s -> "
+                            f"{segment.end_seconds:.2f}s ({segment.duration_seconds:.2f}s)"
+                        )
     else:
         print(f"Video inspection failed: {video_inspection.error}")
 
