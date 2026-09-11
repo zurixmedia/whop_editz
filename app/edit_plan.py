@@ -70,6 +70,17 @@ def build_edit_plan(
     if video_timeline.end_seconds != video_timeline.duration_seconds:
         raise ValueError("Video timeline end must match duration.")
 
+    if alignment.video_file != video_timeline.video_file:
+        raise ValueError("Alignment video file does not match the video timeline.")
+    if alignment.video_duration_seconds != video_timeline.duration_seconds:
+        raise ValueError("Alignment video duration does not match the video timeline.")
+    if alignment.total_input_beats != len(beat_timeline.beats):
+        raise ValueError("Alignment beat count does not match the beat timeline.")
+    if alignment.excluded_beat_count < 0:
+        raise ValueError("Alignment excluded beat count cannot be negative.")
+    if alignment.total_input_beats != len(alignment.usable_beats) + alignment.excluded_beat_count:
+        raise ValueError("Alignment beat counts are inconsistent.")
+
     if not alignment.usable_beats:
         raise ValueError("No usable aligned beats were found.")
 

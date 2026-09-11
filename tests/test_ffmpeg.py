@@ -634,6 +634,20 @@ class EditPlanTests(unittest.TestCase):
         self.assertEqual(video_timeline.duration_seconds, original_video_duration)
         self.assertEqual([beat.timestamp for beat in alignment.usable_beats], original_alignment)
 
+    def test_mismatched_alignment_is_rejected(self):
+        beat_timeline = BeatTimeline(
+            audio_file="test.mp3",
+            duration_seconds=10.0,
+            tempo_bpm=120.0,
+            beats=[Beat(0, 0.5)],
+        )
+        video_timeline = build_video_timeline(inspect_video_file(VIDEO_PATH))
+        alignment = align_beats_to_video(beat_timeline, video_timeline)
+        alignment.video_file = "different-video.mp4"
+
+        with self.assertRaises(ValueError):
+            build_edit_plan(beat_timeline, video_timeline, alignment)
+
 
 class BeatTimelineTests(unittest.TestCase):
     def test_real_beat_analysis_builds_timeline(self):
