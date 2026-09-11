@@ -14,6 +14,9 @@ from video_inspector import inspect_video_file
 from video_timeline import build_video_timeline
 
 
+CONTROLLED_SEGMENT_COUNT = 20
+
+
 def main():
     result = run_ffmpeg_version()
 
@@ -129,7 +132,7 @@ def main():
                     batch_plan = EditPlan(
                         video_file=edit_plan.video_file,
                         duration_seconds=edit_plan.duration_seconds,
-                        segments=edit_plan.segments[:5],
+                        segments=edit_plan.segments[:CONTROLLED_SEGMENT_COUNT],
                     )
                     with tempfile.TemporaryDirectory(prefix="whop_batch_") as temporary_directory:
                         batch_result = extract_plan_clips(video_path, batch_plan, temporary_directory)
@@ -161,6 +164,10 @@ def main():
                                 print("Final render: OK" if final_result.success else "Final render: FAILED")
                                 print(f"Output: {final_result.output_file}")
                                 print(f"Duration: {final_result.final_duration_seconds:.4f}s")
+                                final_inspection = inspect_video_file(final_result.output_file)
+                                if final_inspection.success and final_inspection.metadata is not None:
+                                    print(f"Video streams: {final_inspection.metadata.video_stream_count}")
+                                    print(f"Audio streams: {final_inspection.metadata.audio_stream_count}")
                                 if final_result.error:
                                     print(f"Final render error: {final_result.error}")
     else:
