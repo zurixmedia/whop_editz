@@ -1,16 +1,16 @@
-# WHOP Checkpoint 1.7 Report
+# WHOP Checkpoint 1.8 Report
 
-> Temporary checkpoint report updated for the video timeline foundation stage.
+> Temporary checkpoint report updated for the beat-to-video alignment stage.
 
 ## Task Completed
 
-Checkpoint 1.7 adds a small, explicit `VideoTimeline` representation built from the successful result returned by the video inspection stage.
+Checkpoint 1.8 adds a small alignment layer that filters the existing detected beat timeline to the usable range of the current video timeline.
 
-This checkpoint is limited to data representation and validation. It does not cut, render, synchronize, concatenate, or otherwise manipulate the actual video file.
+The purpose is to keep the two already-valid timeline structures connected without editing media, cutting frames, or re-running analysis.
 
 ## Files Created
 
-- app/video_timeline.py
+- app/timeline_alignment.py
 
 ## Files Modified
 
@@ -18,75 +18,131 @@ This checkpoint is limited to data representation and validation. It does not cu
 - tests/test_ffmpeg.py
 - CHECKPOINT_1.2_REPORT.md (replaced with this report)
 
-## VideoTimeline Structure
+## Alignment Data Structures
 
-The new structure is intentionally small and explicit:
+The module defines simple dataclasses for aligned results:
 
 ```python
 @dataclass
-class VideoTimeline:
+class AlignedBeat:
+    index: int
+    timestamp: float
+
+
+@dataclass
+class BeatVideoAlignment:
     video_file: str
-    duration_seconds: float
-    start_seconds: float
-    end_seconds: float
+    video_duration_seconds: float
+    total_input_beats: int
+    usable_beats: list[AlignedBeat]
+    excluded_beat_count: int
 ```
 
-The builder function consumes the successful `VideoInspectionResult` from `video_inspector.py` and creates a timeline with:
+The actual function is:
 
 ```python
-start_seconds = 0.0
-end_seconds = duration_seconds
+align_beats_to_video(beat_timeline, video_timeline)
 ```
 
-It does not re-probe the file or duplicate video analysis logic.
+It accepts the existing validated `BeatTimeline` and `VideoTimeline` objects and returns a new structure containing only the beats inside the video range.
 
-## Validation Behavior
+## Alignment Rules
 
-The timeline builder raises `ValueError` for invalid input, including:
+A beat is considered usable when:
 
-- failed inspection
-- missing metadata
-- missing duration
-- zero duration
-- negative duration
-- non-finite duration values such as NaN or infinity
-- start/end mismatch
+```text
+0.0 <= beat.timestamp <= video_timeline.end_seconds
+```
 
-This keeps the timeline honest and avoids silently repairing bad input.
+This means:
 
-## Actual Video Used
+- negative timestamps are invalid
+- a beat exactly at the end is included
+- a beat after the end is excluded
+- the original ordering is preserved
+- original timestamps and indexes are preserved
+
+## Boundary Behavior
+
+The alignment layer validates before processing:
+
+- missing beat timeline
+- missing video timeline
+- empty beat list
+- negative beat timestamp
+- NaN or infinite beat timestamp
+- unordered beat timestamps
+- invalid video duration
+- zero or negative video duration
+- invalid start/end relationship
+
+The original `BeatTimeline` remains unchanged; the alignment creates a new result object instead of mutating input data.
+
+## Actual Audio and Video Used
+
+Audio file:
+
+```text
+assets/audio/dreams.mp3
+```
+
+Video file:
 
 ```text
 assets/video/Hannah & Garrett _ Off campus Scenepack 4k.mp4
 ```
 
-The actual inspected duration from FFprobe was:
+The real beat detection pipeline previously produced a total of:
+
+```text
+640 beats
+```
+
+The real video timeline duration obtained from FFprobe was:
 
 ```text
 384.416463 seconds
 ```
 
+## Actual Alignment Results
+
+The verified application output shows:
+
+```text
+Beat/video alignment: OK
+Total detected beats: 640
+Usable beats: 640
+Excluded beats: 0
+Video duration: 384.42s
+```
+
+This means the detected beat timestamps for the real audio file all fall inside the inspected real video duration in this dataset.
+
 ## Tests Added
 
-The unittest suite was extended with checks for:
+The unittest suite was extended with alignment tests covering:
 
-- successful timeline construction from the real inspection result
-- start equals 0.0
-- end equals inspected duration
-- positive duration
-- failed inspection is rejected
-- missing metadata is rejected
-- missing duration is rejected
-- zero duration is rejected
-- negative duration is rejected
-- non-finite duration is rejected
+- successful real alignment
+- within-range usability checks
+- index preservation
+- timestamp preservation
+- ordering preservation
+- exclusion of beats after the video end
+- inclusion of a beat exactly at the video end
+- negative timestamp rejection
+- NaN rejection
+- infinite rejection
+- unordered beat rejection
+- empty beat list rejection
+- invalid video timeline rejection
+- immutability of the original beat timeline
 
 ## Total Test Count
 
-The verified suite is now:
+Verified result:
 
 ```text
-Ran 34 tests in 84.298s
+Ran 47 tests in 110.004s
 
 OK
 ```
@@ -101,27 +157,28 @@ ffmpeg -version
 ffprobe -version
 py app\main.py
 py -m py_compile app\main.py
-py -m py_compile app\video_timeline.py
+py -m py_compile app\timeline_alignment.py
 py -m unittest discover -s tests -v
 git diff --check
 git status --short --untracked-files=all
 ```
 
-Observed results:
+Observed output included:
 
 ```text
 Python 3.14.7
 ffmpeg version 9.0.1
 ffprobe version 9.0.1
-Video timeline: OK
-Start: 0.00s
-End: 384.42s
-Duration: 384.42s
-Ran 34 tests in 84.298s
+Beat/video alignment: OK
+Total detected beats: 640
+Usable beats: 640
+Excluded beats: 0
+Video duration: 384.42s
+Ran 47 tests in 110.004s
 OK
 ```
 
-`git diff --check` produced no output, which indicates no whitespace or patch-format errors.
+No diff-check issues were reported.
 
 ## Git Status
 
@@ -130,63 +187,60 @@ Observed status:
 ```text
  M app/main.py
  M tests/test_ffmpeg.py
-?? app/video_timeline.py
+?? app/timeline_alignment.py
 ```
 
-This is the expected footprint for the completed 1.7 checkpoint.
+This is the expected edit footprint for the checkpoint.
 
 ## Dependency Status
 
 No new dependency was added and `requirements.txt` was not modified.
 
-Current dependency list remains:
+Current dependency remains:
 
 ```text
 librosa==1.0.0
 ```
 
-No OpenCV, MoviePy, PyAV, or other video-processing library was introduced.
+No OpenCV, MoviePy, PyAV, numpy, or AI library was introduced.
 
 ## Python Concepts Learned
 
-- dataclasses for simple value containers
-- passing structured objects between functions
-- validating presence of nested metadata before use
-- float and finite-number checks
-- clean separation between inspection and timeline modeling
-- preserving a clear architecture without adding abstraction layers
+- filtering a list of dataclass objects
+- preserving indexes while creating a new result structure
+- validating data before processing
+- using `math.isfinite()` to reject NaN and infinity
+- boundary conditions for inclusive ranges
+- keeping original data unchanged while producing derived results
+- separating analysis from media editing
 
 ## Architecture After Checkpoint
 
 ```text
-ffmpeg.py
-    ↓
-FFmpeg executable interaction
-
-audio_inspector.py
-    ↓
-audio metadata
-
-beat_detector.py
-    ↓
-beat detection
-
-beat_timeline.py
-    ↓
-structured audio beat timeline
-
-video_inspector.py
-    ↓
-video metadata
-
-video_timeline.py
-    ↓
-structured video timeline
+Audio:
+    ffmpeg.py
+        ↓
+    audio_inspector.py
+        ↓
+    beat_detector.py
+        ↓
+    beat_timeline.py
+        ↓
+    timeline_alignment.py
+            ↑
+Video:      │
+    video_inspector.py
+        ↓
+    video_timeline.py
+        ↓
+    timeline_alignment.py
 ```
+
+The alignment module joins the already-valid audio and video timelines without performing any editing or rendering.
 
 ## Warnings or Issues
 
-- The invalid audio test still emits decoder warnings from the underlying audio stack, but it remains a controlled failure and the test passes.
-- This checkpoint deliberately stops at a pure timeline representation; no later-stage video functionality was added.
+- The invalid audio test still emits decoder warnings from the underlying audio library, but the behavior is intentionally controlled and the test still passes.
+- This checkpoint intentionally stops at alignment and does not advance to later-stage editing logic.
 
-Checkpoint 1.7 passed. It is complete and work stops here as required.
+Checkpoint 1.8 PASSED.

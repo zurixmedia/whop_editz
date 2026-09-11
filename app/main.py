@@ -4,6 +4,7 @@ from audio_inspector import inspect_audio_file
 from beat_detector import analyze_beats
 from beat_timeline import build_beat_timeline, get_beat_intervals
 from ffmpeg import run_ffmpeg_version
+from timeline_alignment import align_beats_to_video
 from video_inspector import inspect_video_file
 from video_timeline import build_video_timeline
 
@@ -90,6 +91,19 @@ def main():
             print(f"Start: {timeline.start_seconds:.2f}s")
             print(f"End: {timeline.end_seconds:.2f}s")
             print(f"Duration: {timeline.duration_seconds:.2f}s")
+
+            try:
+                alignment = align_beats_to_video(beat_timeline=build_beat_timeline(beat_analysis, inspection.metadata.duration_seconds), video_timeline=timeline)
+            except ValueError as error:
+                print(f"Beat/video alignment failed: {error}")
+            else:
+                print("Beat/video alignment: OK")
+                print(f"Total detected beats: {alignment.total_input_beats}")
+                print(f"Usable beats: {len(alignment.usable_beats)}")
+                print(f"Excluded beats: {alignment.excluded_beat_count}")
+                print(f"Video duration: {alignment.video_duration_seconds:.2f}s")
+                for index, beat in enumerate(alignment.usable_beats[:5]):
+                    print(f"Aligned beat {index}: {beat.timestamp:.2f}s")
     else:
         print(f"Video inspection failed: {video_inspection.error}")
 
