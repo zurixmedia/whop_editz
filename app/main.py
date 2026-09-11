@@ -15,13 +15,14 @@ from video_timeline import build_video_timeline
 
 
 CONTROLLED_SEGMENT_COUNT = 20
+FINAL_OUTPUT_PATH = Path(__file__).resolve().parent.parent / "output" / "motif_stage_1_14_final.mp4"
 
 
 def main():
     result = run_ffmpeg_version()
 
     if result.succeeded:
-        print(f"WHOP has started successfully. FFmpeg is available at {result.executable}.")
+        print(f"Motif has started successfully. FFmpeg is available at {result.executable}.")
         print("FFmpeg version check succeeded.")
     elif not result.available:
         print(f"FFmpeg is not available: {result.error}")
@@ -134,7 +135,7 @@ def main():
                         duration_seconds=edit_plan.duration_seconds,
                         segments=edit_plan.segments[:CONTROLLED_SEGMENT_COUNT],
                     )
-                    with tempfile.TemporaryDirectory(prefix="whop_batch_") as temporary_directory:
+                    with tempfile.TemporaryDirectory(prefix="motif_batch_") as temporary_directory:
                         batch_result = extract_plan_clips(video_path, batch_plan, temporary_directory)
                         print("Batch extraction: OK" if batch_result.success else "Batch extraction: FAILED")
                         print(f"Requested: {batch_result.requested_count}")
@@ -155,19 +156,20 @@ def main():
                             if assembly_result.error:
                                 print(f"Assembly error: {assembly_result.error}")
                             if assembly_result.success:
-                                final_output = Path(temporary_directory) / "final.mp4"
                                 final_result = render_final_video(
                                     assembly_result.output_file,
                                     audio_path,
-                                    final_output,
+                                    FINAL_OUTPUT_PATH,
                                 )
                                 print("Final render: OK" if final_result.success else "Final render: FAILED")
                                 print(f"Output: {final_result.output_file}")
-                                print(f"Duration: {final_result.final_duration_seconds:.4f}s")
-                                final_inspection = inspect_video_file(final_result.output_file)
-                                if final_inspection.success and final_inspection.metadata is not None:
-                                    print(f"Video streams: {final_inspection.metadata.video_stream_count}")
-                                    print(f"Audio streams: {final_inspection.metadata.audio_stream_count}")
+                                if final_result.final_duration_seconds is not None:
+                                    print(f"Duration: {final_result.final_duration_seconds:.4f}s")
+                                if final_result.success:
+                                    final_inspection = inspect_video_file(final_result.output_file)
+                                    if final_inspection.success and final_inspection.metadata is not None:
+                                        print(f"Video streams: {final_inspection.metadata.video_stream_count}")
+                                        print(f"Audio streams: {final_inspection.metadata.audio_stream_count}")
                                 if final_result.error:
                                     print(f"Final render error: {final_result.error}")
     else:
