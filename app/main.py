@@ -4,6 +4,7 @@ from audio_inspector import inspect_audio_file
 from beat_detector import analyze_beats
 from beat_timeline import build_beat_timeline, get_beat_intervals
 from ffmpeg import run_ffmpeg_version
+from video_inspector import inspect_video_file
 
 
 def main():
@@ -64,6 +65,22 @@ def main():
                 print(f"  {interval:.4f}s")
     else:
         print(f"Beat analysis failed: {beat_analysis.error}")
+
+    video_path = Path(__file__).resolve().parent.parent / "assets" / "video" / "Hannah & Garrett _ Off campus Scenepack 4k.mp4"
+    video_inspection = inspect_video_file(video_path)
+    if video_inspection.success and video_inspection.metadata is not None:
+        metadata = video_inspection.metadata
+        print("Video inspection: OK")
+        print(f"Video file found: {metadata.filename}")
+        print(f"Format: {metadata.format_name}")
+        print(f"Duration: {metadata.duration_seconds} seconds")
+        print(f"Resolution: {metadata.width}x{metadata.height}")
+        print(f"Frame rate: {metadata.frame_rate} FPS")
+        print(f"Video codec: {metadata.video_codec}")
+        print(f"Pixel format: {metadata.pixel_format}")
+        print(f"Audio stream: {'Yes' if metadata.has_audio else 'No'}")
+    else:
+        print(f"Video inspection failed: {video_inspection.error}")
 
 
 if __name__ == "__main__":

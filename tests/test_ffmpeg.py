@@ -7,9 +7,11 @@ from app.beat_detector import BeatAnalysisResult
 from app.beat_timeline import Beat, BeatTimeline, build_beat_timeline, get_beat_intervals
 from app.ffmpeg import run_ffmpeg_version
 from app.audio_inspector import inspect_audio_file
+from app.video_inspector import inspect_video_file
 
 
 AUDIO_PATH = Path(__file__).resolve().parent.parent / "assets" / "audio" / "dreams.mp3"
+VIDEO_PATH = Path(__file__).resolve().parent.parent / "assets" / "video" / "Hannah & Garrett _ Off campus Scenepack 4k.mp4"
 
 
 class FFmpegIntegrationTests(unittest.TestCase):
@@ -116,6 +118,72 @@ class BeatDetectionTests(unittest.TestCase):
         self.assertFalse(result.success)
         self.assertEqual(result.beat_count, 0)
         self.assertIn("failed", result.error.lower())
+
+
+class VideoInspectionTests(unittest.TestCase):
+    def test_real_video_file_is_inspected(self):
+        result = inspect_video_file(VIDEO_PATH)
+
+        self.assertTrue(result.success)
+        self.assertTrue(result.video_file_found)
+        self.assertIsNotNone(result.metadata)
+        self.assertEqual(result.metadata.filename, VIDEO_PATH.name)
+        self.assertIsNotNone(result.metadata.duration_seconds)
+        self.assertIsNotNone(result.metadata.width)
+        self.assertIsNotNone(result.metadata.height)
+        self.assertIsNotNone(result.metadata.frame_rate)
+        self.assertIsNotNone(result.metadata.video_codec)
+        self.assertIsNotNone(result.metadata.pixel_format)
+        self.assertIsInstance(result.metadata.has_audio, bool)
+
+    def test_video_dimensions_are_positive_integers(self):
+        result = inspect_video_file(VIDEO_PATH)
+
+        self.assertTrue(result.success)
+        self.assertGreater(result.metadata.width, 0)
+        self.assertGreater(result.metadata.height, 0)
+
+    def test_frame_rate_is_numeric_and_positive_when_available(self):
+        result = inspect_video_file(VIDEO_PATH)
+
+        self.assertTrue(result.success)
+        self.assertIsNotNone(result.metadata.frame_rate)
+        self.assertGreater(result.metadata.frame_rate, 0)
+
+    def test_audio_detection_is_a_boolean(self):
+        result = inspect_video_file(VIDEO_PATH)
+
+        self.assertTrue(result.success)
+        self.assertIsInstance(result.metadata.has_audio, bool)
+
+    def test_missing_video_is_handled_gracefully(self):
+        result = inspect_video_file(Path("assets/video/missing.mp4"))
+
+        self.assertFalse(result.success)
+        self.assertFalse(result.video_file_found)
+        self.assertIn("not found", result.error.lower())
+
+    def test_missing_ffprobe_is_handled_gracefully(self):
+        result = inspect_video_file(VIDEO_PATH, "definitely-missing-ffprobe-executable")
+
+        self.assertFalse(result.success)
+        self.assertTrue(result.video_file_found)
+        self.assertFalse(result.ffprobe_available)
+        self.assertIn("not found", result.error.lower())
+
+    def test_invalid_video_is_handled_gracefully(self):
+        with tempfile.NamedTemporaryFile(suffix=".mp4", delete=False) as temporary_file:
+            temporary_file.write(b"not a valid video file")
+            invalid_video_path = Path(temporary_file.name)
+
+        try:
+            result = inspect_video_file(invalid_video_path)
+        finally:
+            invalid_video_path.unlink()
+
+        self.assertFalse(result.success)
+        self.assertTrue(result.video_file_found)
+        self.assertIn("video", result.error.lower())
 
 
 class BeatTimelineTests(unittest.TestCase):

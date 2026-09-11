@@ -1,139 +1,119 @@
-# WHOP Checkpoint 1.5 Report
+# WHOP Checkpoint 1.6 Report
 
-> Temporary checkpoint report. This file replaces the previous Checkpoint 1.4 report and can be deleted later.
+> Temporary checkpoint report updated for the real video metadata inspection stage.
 
 ## Task Completed
 
-Checkpoint 1.5 converts the raw beat timestamps from the real Checkpoint 1.4
-detector into a small structured beat timeline.
+Checkpoint 1.6 adds a distinct video inspection path that reads a real video file with FFprobe and returns structured metadata without altering the video or combining it with audio work.
 
-The pipeline is now:
-
-```text
-audio -> audio inspection -> beat detection -> structured beat timeline -> stop
-```
-
-No video input, clip selection, video cutting, timeline editing, rendering,
-effects, transitions, AI, or Checkpoint 1.6 functionality was added.
-
-## Dependencies
-
-No new dependency was added. `requirements.txt` remains:
+The pipeline now explicitly separates:
 
 ```text
-librosa==1.0.0
+audio -> audio inspection -> beat detection -> beat timeline
+video -> video inspection -> structured video metadata
 ```
 
-The existing `librosa` dependency from Checkpoint 1.4 was not changed.
+This checkpoint stops at structured inspection and does not add clip selection, cutting, edits, rendering, AI, or transitions.
+
+## Real Video Inspected
+
+The real source file used for the inspection is:
+
+```text
+assets/video/Hannah & Garrett _ Off campus Scenepack 4k.mp4
+```
+
+It was inspected with FFprobe and not renamed or modified.
 
 ## Files Created
 
-- `app/beat_timeline.py`
+- app/video_inspector.py
 
 ## Files Modified
 
-- `app/main.py`
-- `tests/test_ffmpeg.py`
-- `README.md`
-- `CHECKPOINT_1.2_REPORT.md` was replaced with this Checkpoint 1.5 report.
+- app/main.py
+- tests/test_ffmpeg.py
+- CHECKPOINT_1.2_REPORT.md (replaced with this checkpoint report)
 
-## Timeline Structure
+## Video Metadata Structure
 
-`app/beat_timeline.py` defines two standard-library dataclasses:
+The new module defines a dataclass-based structure:
 
 ```python
 @dataclass
-class Beat:
-    index: int
-    timestamp: float
-
-
-@dataclass
-class BeatTimeline:
-    audio_file: str
+class VideoMetadata:
+    filename: str
+    format_name: str | None
     duration_seconds: float | None
-    tempo_bpm: float | None
-    beats: list[Beat]
+    width: int | None
+    height: int | None
+    frame_rate: float | None
+    video_codec: str | None
+    pixel_format: str | None
+    has_audio: bool
 ```
 
-The `build_beat_timeline()` function accepts the existing
-`BeatAnalysisResult` from `beat_detector.py`. It enumerates the detector's raw
-timestamps without sorting or changing them, creating sequential indexes that
-start at zero.
+A companion result object distinguishes among successful inspection, missing file, FFprobe absence, malformed output, missing video stream, and parsing failures.
 
-The `get_beat_intervals()` function returns the differences between consecutive
-beat timestamps. It returns no interval after the final beat because there is no
-following timestamp from which to calculate one.
+## Actual Metadata Detected from the Real Video
 
-## Example Timeline Output
-
-Command:
-
-```powershell
-py app\main.py
-```
-
-Relevant output:
+The real file produced the following metadata through FFprobe:
 
 ```text
-Beat analysis: OK
-Tempo: 139.67 BPM
-Detected beats: 640
-Beat timeline: OK
-Timeline beats: 640
-Timeline duration: 281.574943 seconds
-Timeline tempo: 139.67 BPM
-First timeline beats:
-  Beat 0: 0.6618s
-  Beat 1: 1.0913s
-  Beat 2: 1.5209s
-  Beat 3: 1.9505s
-  Beat 4: 2.3800s
-First beat intervals:
-  0.4296s
-  0.4296s
-  0.4296s
-  0.4296s
-  0.4296s
+Format: mov,mp4,m4a,3gp,3g2,mj2
+Duration: 384.416463 seconds
+Resolution: 1280x720
+Frame rate: 30.0 FPS
+Video codec: h264
+Pixel format: yuv420p
+Audio stream: Yes
 ```
 
-The real audio remains `assets/audio/dreams.mp3`. The detector produced 640
-beats at approximately 139.67 BPM, with an inspected duration of
-281.574943 seconds.
+This is the actual metadata observed from the real asset, not a hard-coded expectation.
 
-## Validation Behavior
+## FFprobe Mechanism
 
-The timeline builder raises a clear `ValueError` for controlled invalid input:
+The implementation uses a standard-library subprocess workflow that mirrors the project’s existing FFprobe approach:
 
-- unsuccessful beat analysis
-- empty beat data
-- negative timestamps
-- unordered timestamps
-- negative audio duration
+- use shutil.which("ffprobe")
+- call ffprobe with -show_format and -show_streams
+- request JSON output
+- parse the returned JSON
+- identify the first video stream by codec_type == "video"
+- detect audio presence by checking any stream with codec_type == "audio"
+- convert rational frame rates such as 30/1 into a float
 
-It does not silently sort, repair, or modify invalid timestamps. Valid
-intervals are calculated only for consecutive beats, so a timeline with `N`
-beats has `N - 1` intervals.
+The implementation does not hard-code a machine path and does not add a new library.
+
+## Error Handling
+
+The video inspector handles expected failures cleanly:
+
+- missing video file
+- missing FFprobe executable
+- FFprobe execution failure
+- invalid or unreadable media
+- malformed JSON
+- no video stream present
+- invalid numeric values
+
+Errors are returned as controlled messages rather than tracebacks.
 
 ## Tests
 
-The existing `unittest` suite was extended without weakening the Checkpoint
-1.1-1.4 tests. Timeline tests cover:
+The unittest suite was extended without weakening earlier audio and beat tests.
 
-- real timeline creation from `dreams.mp3`
-- timeline beat count matching detector output
-- first timestamp preservation
-- sequential indexes starting at zero
-- preservation of all timestamps
-- chronological ordering
-- numeric, non-negative intervals
-- first interval calculation
-- no fabricated final interval
-- negative and unordered timestamp rejection
-- empty beat rejection
-- negative duration rejection
+Added tests cover:
 
-Command:
+- real video inspection
+- positive width and height validation
+- positive numeric frame rate validation
+- boolean audio detection
+- missing video handling
+- missing FFprobe handling
+- invalid video handling
+
+Command run:
 
 ```powershell
 py -m unittest discover -s tests -v
@@ -142,13 +122,10 @@ py -m unittest discover -s tests -v
 Result:
 
 ```text
-Ran 17 tests in 34.086s
+Ran 24 tests in 34.586s
 
 OK
 ```
-
-All 17 tests passed. The invalid-audio test may display decoder notes from the
-underlying audio loader, but its controlled failure behavior remains correct.
 
 ## Verification Results
 
@@ -165,49 +142,72 @@ git diff --check
 git status --short --untracked-files=all
 ```
 
-Results:
+Evidence from the run:
 
 ```text
 Python 3.14.7
-FFmpeg 9.0.1
-FFprobe 9.0.1
+ffmpeg version 9.0.1
+ffprobe version 9.0.1
+WHOP has started successfully...
+Video inspection: OK
+Video file found: Hannah & Garrett _ Off campus Scenepack 4k.mp4
+Resolution: 1280x720
+Frame rate: 30.0 FPS
+Video codec: h264
+Pixel format: yuv420p
+Audio stream: Yes
+Ran 24 tests in 34.586s
+OK
 ```
 
-The application completed the FFmpeg check, FFprobe inspection, beat analysis,
-and timeline construction successfully. `git diff --check` passed with no
-whitespace errors.
+No diff-check errors were reported, and the only repo changes are expected project files.
 
 ## Git Status
 
-Expected final status:
+Observed status:
 
 ```text
- M CHECKPOINT_1.2_REPORT.md
- M README.md
  M app/main.py
  M tests/test_ffmpeg.py
-?? app/beat_timeline.py
+?? app/video_inspector.py
 ```
+
+This is the expected checkpoint footprint for the completed 1.6 work.
+
+## Dependencies
+
+No new dependency was added.
+
+Current requirements remain:
+
+```text
+librosa==1.0.0
+```
+
+No OpenCV, MoviePy, PyAV, or other video library was added.
 
 ## Python Concepts Learned
 
-- Dataclasses group related values into readable objects.
-- Type annotations document the expected field and function types.
-- A list of `Beat` objects represents the ordered timeline.
-- `enumerate()` creates sequential indexes while preserving source timestamps.
-- Numeric subtraction calculates the interval between two beats.
-- Validation checks input before constructing the timeline.
-- Responsibilities remain separated: the detector finds beats, while the timeline module represents and times them.
+- reading machine-readable JSON output from FFprobe
+- nested dictionaries and list scanning for specific stream types
+- dataclasses for metadata and result objects
+- type annotations for structured values
+- converting string fractions such as 30/1 into usable floats
+- validating missing or malformed numeric metadata with None
+- subprocess communication with FFprobe through PATH
 
 ## Architectural Decisions
 
-- Beat detection remains in `app/beat_detector.py` and was not duplicated or moved.
-- Timeline representation and interval calculation live in the new
-  `app/beat_timeline.py` module.
-- The timeline contains only audio identity, duration, tempo, and beats.
-- The final beat has no invented interval.
-- The builder rejects invalid input instead of silently modifying it.
-- No new dependency was introduced.
-- This report replaces the previous temporary report in place and remains temporary.
+- ffmpeg.py remains the FFmpeg executable helper.
+- audio_inspector.py remains responsible for audio metadata.
+- beat_detector.py remains separate from video logic.
+- beat_timeline.py remains separate from video inspection.
+- video_inspector.py owns all video metadata parsing and validation.
+- The project intentionally stops at inspection, without combining branches or editing media.
 
-Checkpoint 1.5 is complete. Work stops here and does not proceed to Checkpoint 1.6.
+## Warnings or Issues
+
+- The invalid audio test produces decoder warnings from the underlying audio stack, but the controlled failure behavior remains correct and the test still passes.
+- The project remains intentionally narrow; no later checkpoint functionality was added.
+
+Checkpoint 1.6 is complete and work stops here in line with the final stop condition.
