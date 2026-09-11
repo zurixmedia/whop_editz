@@ -1,16 +1,21 @@
 import unittest
 from pathlib import Path
+import subprocess
 import tempfile
+from unittest.mock import patch
 
 from app.beat_detector import analyze_beats
 from app.beat_detector import BeatAnalysisResult
 from app.beat_timeline import Beat, BeatTimeline, build_beat_timeline, get_beat_intervals
 from app.ffmpeg import run_ffmpeg_version
+from app.ffmpeg import FFmpegResult
 from app.audio_inspector import inspect_audio_file
 from app.video_inspector import inspect_video_file
 from app.video_timeline import build_video_timeline
 from app.timeline_alignment import align_beats_to_video
 from app.edit_plan import build_edit_plan
+from app.edit_plan import EditSegment
+from app.clip_extractor import extract_clip
 
 
 AUDIO_PATH = Path(__file__).resolve().parent.parent / "assets" / "audio" / "dreams.mp3"
@@ -647,6 +652,138 @@ class EditPlanTests(unittest.TestCase):
 
         with self.assertRaises(ValueError):
             build_edit_plan(beat_timeline, video_timeline, alignment)
+
+
+class ClipExtractionTests(unittest.TestCase):
+    def _successful_ffmpeg(self):
+        return FFmpegResult(
+            available=True,
+            succeeded=True,
+            executable="ffmpeg",
+            returncode=0,
+            output="ffmpeg version test",
+            error="",
+        )
+
+    def _create_source(self, directory):
+        source = Path(directory) / "source.mp4"
+        source.write_bytes(b"source fixture")
+        return source
+
+    def _create_output_on_run(self, command, **kwargs):
+        Path(command[-1]).write_bytes(b"extracted fixture")
+        return subprocess.CompletedProcess(command, 0, "", "")
+
+    def test_valid_extraction_request(self):
+        with tempfile.TemporaryDirectory() as directory:
+            source = self._create_source(directory)
+            output = Path(directory) / "nested" / "clip.mp4"
+            segment = EditSegment(0, 0.0, 2.0, 2.0)
+
+            with patch("app.clip_extractor.run_ffmpeg_version", return_value=self._successful_ffmpeg()), patch(
+                "app.clip_extractor.subprocess.run", side_effect=self._create_output_on_run
+            ) as run_mock:
+                result = extract_clip(source, segment, output)
+
+            self.assertTrue(result.success)
+            self.assertIsNone(result.error)
+            self.assertTrue(output.is_file())
+            command = run_mock.call_args.args[0]
+            self.assertIsInstance(command, list)
+            self.assertIn("-ss", command)
+            self.assertIn("-t", command)
+            self.assertIn("-map", command)
+            self.assertIn("-n", command)
+            self.assertNotIn("shell", run_mock.call_args.kwargs)
+
+    def test_missing_source_video(self):
+        with tempfile.TemporaryDirectory() as directory:
+            result = extract_clip(
+                Path(directory) / "missing.mp4",
+                EditSegment(0, 0.0, 1.0, 1.0),
+                Path(directory) / "clip.mp4",
+            )
+
+        self.assertFalse(result.success)
+        self.assertIn("not found", result.error.lower())
+
+    def test_invalid_segment_timing_is_rejected(self):
+        invalid_segments = (
+            EditSegment(0, -0.1, 1.0, 1.1),
+            EditSegment(0, 1.0, 1.0, 0.0),
+            EditSegment(0, 0.0, 1.0, -1.0),
+            EditSegment(0, 0.0, 1.0, float("nan")),
+            EditSegment(0, 0.0, float("inf"), 1.0),
+        )
+
+        with tempfile.TemporaryDirectory() as directory:
+            source = self._create_source(directory)
+            for segment in invalid_segments:
+                result = extract_clip(source, segment, Path(directory) / f"{segment.index}-{id(segment)}.mp4")
+                self.assertFalse(result.success)
+                self.assertIsNotNone(result.error)
+
+    def test_missing_ffmpeg(self):
+        with tempfile.TemporaryDirectory() as directory:
+            source = self._create_source(directory)
+            with patch(
+                "app.clip_extractor.run_ffmpeg_version",
+                return_value=FFmpegResult(False, False, None, None, "", "FFmpeg executable not found on PATH"),
+            ):
+                result = extract_clip(source, EditSegment(0, 0.0, 1.0, 1.0), Path(directory) / "clip.mp4")
+
+        self.assertFalse(result.success)
+        self.assertIn("not found", result.error.lower())
+
+    def test_ffmpeg_failure(self):
+        with tempfile.TemporaryDirectory() as directory:
+            source = self._create_source(directory)
+            failed_process = subprocess.CompletedProcess(["ffmpeg"], 1, "", "encoder failed")
+            with patch("app.clip_extractor.run_ffmpeg_version", return_value=self._successful_ffmpeg()), patch(
+                "app.clip_extractor.subprocess.run", return_value=failed_process
+            ):
+                result = extract_clip(source, EditSegment(0, 0.0, 1.0, 1.0), Path(directory) / "clip.mp4")
+
+        self.assertFalse(result.success)
+        self.assertIn("encoder failed", result.error)
+
+    def test_existing_output_file_is_rejected(self):
+        with tempfile.TemporaryDirectory() as directory:
+            source = self._create_source(directory)
+            output = Path(directory) / "clip.mp4"
+            output.write_bytes(b"existing")
+
+            result = extract_clip(source, EditSegment(0, 0.0, 1.0, 1.0), output)
+
+            self.assertFalse(result.success)
+            self.assertIn("already exists", result.error.lower())
+            self.assertEqual(output.read_bytes(), b"existing")
+
+    def test_output_directory_is_created(self):
+        with tempfile.TemporaryDirectory() as directory:
+            source = self._create_source(directory)
+            output = Path(directory) / "new" / "path" / "clip.mp4"
+            with patch("app.clip_extractor.run_ffmpeg_version", return_value=self._successful_ffmpeg()), patch(
+                "app.clip_extractor.subprocess.run", side_effect=self._create_output_on_run
+            ):
+                result = extract_clip(source, EditSegment(0, 0.0, 1.0, 1.0), output)
+
+            self.assertTrue(result.success)
+            self.assertTrue(output.is_file())
+
+    def test_input_segment_is_not_mutated(self):
+        with tempfile.TemporaryDirectory() as directory:
+            source = self._create_source(directory)
+            output = Path(directory) / "clip.mp4"
+            segment = EditSegment(3, 0.25, 1.75, 1.5)
+            original = (segment.index, segment.start_seconds, segment.end_seconds, segment.duration_seconds)
+            with patch("app.clip_extractor.run_ffmpeg_version", return_value=self._successful_ffmpeg()), patch(
+                "app.clip_extractor.subprocess.run", side_effect=self._create_output_on_run
+            ):
+                result = extract_clip(source, segment, output)
+
+        self.assertTrue(result.success)
+        self.assertEqual((segment.index, segment.start_seconds, segment.end_seconds, segment.duration_seconds), original)
 
 
 class BeatTimelineTests(unittest.TestCase):

@@ -1,8 +1,10 @@
 from pathlib import Path
+import tempfile
 
 from audio_inspector import inspect_audio_file
 from beat_detector import analyze_beats
 from beat_timeline import build_beat_timeline, get_beat_intervals
+from clip_extractor import extract_clip
 from edit_plan import build_edit_plan
 from ffmpeg import run_ffmpeg_version
 from timeline_alignment import align_beats_to_video
@@ -122,6 +124,14 @@ def main():
                             f"Segment {segment.index}: {segment.start_seconds:.2f}s -> "
                             f"{segment.end_seconds:.2f}s ({segment.duration_seconds:.2f}s)"
                         )
+                    first_segment = edit_plan.segments[0]
+                    with tempfile.TemporaryDirectory(prefix="whop_clip_") as temporary_directory:
+                        clip_output = Path(temporary_directory) / "first_segment.mp4"
+                        extraction = extract_clip(video_path, first_segment, clip_output)
+                        if extraction.success:
+                            print(f"First clip extraction: OK ({extraction.output_file})")
+                        else:
+                            print(f"First clip extraction failed: {extraction.error}")
     else:
         print(f"Video inspection failed: {video_inspection.error}")
 
