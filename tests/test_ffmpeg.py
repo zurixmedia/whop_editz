@@ -8,6 +8,7 @@ from app.beat_timeline import Beat, BeatTimeline, build_beat_timeline, get_beat_
 from app.ffmpeg import run_ffmpeg_version
 from app.audio_inspector import inspect_audio_file
 from app.video_inspector import inspect_video_file
+from app.video_timeline import build_video_timeline
 
 
 AUDIO_PATH = Path(__file__).resolve().parent.parent / "assets" / "audio" / "dreams.mp3"
@@ -184,6 +185,83 @@ class VideoInspectionTests(unittest.TestCase):
         self.assertFalse(result.success)
         self.assertTrue(result.video_file_found)
         self.assertIn("video", result.error.lower())
+
+
+class VideoTimelineTests(unittest.TestCase):
+    def test_real_video_timeline_builds_from_inspection(self):
+        inspection = inspect_video_file(VIDEO_PATH)
+
+        self.assertTrue(inspection.success)
+        timeline = build_video_timeline(inspection)
+
+        self.assertEqual(timeline.start_seconds, 0.0)
+        self.assertEqual(timeline.end_seconds, inspection.metadata.duration_seconds)
+        self.assertEqual(timeline.duration_seconds, inspection.metadata.duration_seconds)
+        self.assertGreater(timeline.duration_seconds, 0)
+
+    def test_start_is_zero(self):
+        inspection = inspect_video_file(VIDEO_PATH)
+        timeline = build_video_timeline(inspection)
+
+        self.assertEqual(timeline.start_seconds, 0.0)
+
+    def test_end_matches_duration(self):
+        inspection = inspect_video_file(VIDEO_PATH)
+        timeline = build_video_timeline(inspection)
+
+        self.assertEqual(timeline.end_seconds, timeline.duration_seconds)
+
+    def test_duration_is_positive(self):
+        inspection = inspect_video_file(VIDEO_PATH)
+        timeline = build_video_timeline(inspection)
+
+        self.assertGreater(timeline.duration_seconds, 0)
+
+    def test_failed_inspection_result_is_rejected(self):
+        failed = inspect_video_file(Path("assets/video/missing.mp4"))
+
+        with self.assertRaises(ValueError):
+            build_video_timeline(failed)
+
+    def test_missing_metadata_is_rejected(self):
+        failed = inspect_video_file(VIDEO_PATH)
+        failed.metadata = None
+
+        with self.assertRaises(ValueError):
+            build_video_timeline(failed)
+
+    def test_missing_duration_is_rejected(self):
+        inspection = inspect_video_file(VIDEO_PATH)
+        inspection.metadata.duration_seconds = None
+
+        with self.assertRaises(ValueError):
+            build_video_timeline(inspection)
+
+    def test_zero_duration_is_rejected(self):
+        inspection = inspect_video_file(VIDEO_PATH)
+        inspection.metadata.duration_seconds = 0.0
+
+        with self.assertRaises(ValueError):
+            build_video_timeline(inspection)
+
+    def test_negative_duration_is_rejected(self):
+        inspection = inspect_video_file(VIDEO_PATH)
+        inspection.metadata.duration_seconds = -1.0
+
+        with self.assertRaises(ValueError):
+            build_video_timeline(inspection)
+
+    def test_non_finite_duration_is_rejected(self):
+        inspection = inspect_video_file(VIDEO_PATH)
+        inspection.metadata.duration_seconds = float("nan")
+
+        with self.assertRaises(ValueError):
+            build_video_timeline(inspection)
+
+        inspection.metadata.duration_seconds = float("inf")
+
+        with self.assertRaises(ValueError):
+            build_video_timeline(inspection)
 
 
 class BeatTimelineTests(unittest.TestCase):

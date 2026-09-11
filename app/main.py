@@ -5,6 +5,7 @@ from beat_detector import analyze_beats
 from beat_timeline import build_beat_timeline, get_beat_intervals
 from ffmpeg import run_ffmpeg_version
 from video_inspector import inspect_video_file
+from video_timeline import build_video_timeline
 
 
 def main():
@@ -79,6 +80,16 @@ def main():
         print(f"Video codec: {metadata.video_codec}")
         print(f"Pixel format: {metadata.pixel_format}")
         print(f"Audio stream: {'Yes' if metadata.has_audio else 'No'}")
+
+        try:
+            timeline = build_video_timeline(video_inspection)
+        except ValueError as error:
+            print(f"Video timeline failed: {error}")
+        else:
+            print("Video timeline: OK")
+            print(f"Start: {timeline.start_seconds:.2f}s")
+            print(f"End: {timeline.end_seconds:.2f}s")
+            print(f"Duration: {timeline.duration_seconds:.2f}s")
     else:
         print(f"Video inspection failed: {video_inspection.error}")
 
