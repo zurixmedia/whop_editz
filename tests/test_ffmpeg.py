@@ -18,6 +18,8 @@ from app.edit_plan import EditSegment
 from app.clip_extractor import extract_clip
 from app.edit_plan import EditPlan
 from app.batch_extractor import extract_plan_clips
+from app.clip_assembler import assemble_clips
+from app.final_renderer import render_final_video
 
 
 AUDIO_PATH = Path(__file__).resolve().parent.parent / "assets" / "audio" / "dreams.mp3"
@@ -921,6 +923,273 @@ class BatchExtractionTests(unittest.TestCase):
 
         self.assertTrue(result.success)
         self.assertEqual((plan.video_file, plan.duration_seconds, plan.segments), original_plan)
+
+
+class ClipAssemblyTests(unittest.TestCase):
+    def _clips(self, directory):
+        paths = []
+        for index in range(3):
+            path = Path(directory) / f"clip_{index}.mp4"
+            path.write_bytes(f"clip {index}".encode())
+            paths.append(path)
+        return paths
+
+    def _successful_ffmpeg(self):
+        return FFmpegResult(True, True, "ffmpeg", 0, "ffmpeg version test", "")
+
+    def _successful_probe(self):
+        return type("StubInspection", (), {
+            "success": True,
+            "metadata": type("StubMetadata", (), {"duration_seconds": 3.0})(),
+            "error": "",
+        })()
+
+    def _run_assembly(self, command, **kwargs):
+        output_path = Path(command[-1])
+        output_path.write_bytes(b"assembled fixture")
+        self.manifest = Path(command[command.index("-i") + 1]).read_text(encoding="utf-8")
+        return subprocess.CompletedProcess(command, 0, "", "")
+
+    def test_successful_assembly_preserves_input_order(self):
+        with tempfile.TemporaryDirectory() as directory:
+            clips = self._clips(directory)
+            output = Path(directory) / "assembled" / "result.mp4"
+            with patch("app.clip_assembler.run_ffmpeg_version", return_value=self._successful_ffmpeg()), patch(
+                "app.clip_assembler.subprocess.run", side_effect=self._run_assembly
+            ), patch("app.clip_assembler.inspect_video_file", return_value=self._successful_probe()):
+                result = assemble_clips(clips, output)
+
+            self.assertTrue(result.success)
+            self.assertEqual(result.input_count, 3)
+            self.assertEqual(result.assembled_duration_seconds, 3.0)
+            self.assertEqual(
+                [line.split("'", 2)[1].replace("'\\''", "'") for line in self.manifest.splitlines()],
+                [str(path.resolve()) for path in clips],
+            )
+
+    def test_empty_missing_and_invalid_inputs_are_rejected(self):
+        with tempfile.TemporaryDirectory() as directory:
+            source = self._clips(directory)[0]
+            missing = Path(directory) / "missing.mp4"
+
+            empty_result = assemble_clips([], Path(directory) / "out.mp4")
+            missing_result = assemble_clips([missing], Path(directory) / "out.mp4")
+            invalid_result = assemble_clips([None], Path(directory) / "out.mp4")
+
+        self.assertFalse(empty_result.success)
+        self.assertIn("empty", empty_result.error.lower())
+        self.assertFalse(missing_result.success)
+        self.assertIn("not found", missing_result.error.lower())
+        self.assertFalse(invalid_result.success)
+        self.assertIn("invalid", invalid_result.error.lower())
+
+    def test_existing_output_and_directory_creation(self):
+        with tempfile.TemporaryDirectory() as directory:
+            clips = self._clips(directory)
+            existing = Path(directory) / "existing.mp4"
+            existing.write_bytes(b"existing")
+            existing_result = assemble_clips(clips, existing)
+            output = Path(directory) / "nested" / "assembled.mp4"
+            with patch("app.clip_assembler.run_ffmpeg_version", return_value=self._successful_ffmpeg()), patch(
+                "app.clip_assembler.subprocess.run", side_effect=self._run_assembly
+            ), patch("app.clip_assembler.inspect_video_file", return_value=self._successful_probe()):
+                created_result = assemble_clips(clips, output)
+
+            self.assertFalse(existing_result.success)
+            self.assertIn("already exists", existing_result.error.lower())
+            self.assertEqual(existing.read_bytes(), b"existing")
+            self.assertTrue(created_result.success)
+            self.assertTrue(output.is_file())
+
+    def test_ffmpeg_unavailable_and_failure_are_controlled(self):
+        with tempfile.TemporaryDirectory() as directory:
+            clips = self._clips(directory)
+            unavailable = FFmpegResult(False, False, None, None, "", "FFmpeg executable not found")
+            with patch("app.clip_assembler.run_ffmpeg_version", return_value=unavailable):
+                unavailable_result = assemble_clips(clips, Path(directory) / "unavailable.mp4")
+
+            failed_process = subprocess.CompletedProcess(["ffmpeg"], 1, "", "concat failed")
+            with patch("app.clip_assembler.run_ffmpeg_version", return_value=self._successful_ffmpeg()), patch(
+                "app.clip_assembler.subprocess.run", return_value=failed_process
+            ):
+                failed_result = assemble_clips(clips, Path(directory) / "failed.mp4")
+
+        self.assertFalse(unavailable_result.success)
+        self.assertIn("not found", unavailable_result.error.lower())
+        self.assertFalse(failed_result.success)
+        self.assertIn("concat failed", failed_result.error)
+
+    def test_input_list_remains_unchanged_and_command_is_non_shell(self):
+        with tempfile.TemporaryDirectory() as directory:
+            clips = self._clips(directory)
+            original = list(clips)
+            output = Path(directory) / "assembled.mp4"
+            with patch("app.clip_assembler.run_ffmpeg_version", return_value=self._successful_ffmpeg()), patch(
+                "app.clip_assembler.subprocess.run", side_effect=self._run_assembly
+            ) as run_mock, patch("app.clip_assembler.inspect_video_file", return_value=self._successful_probe()):
+                result = assemble_clips(clips, output)
+
+            self.assertTrue(result.success)
+            self.assertEqual(clips, original)
+            self.assertIsInstance(run_mock.call_args.args[0], list)
+            self.assertNotIn("shell", run_mock.call_args.kwargs)
+            self.assertIn("-c", run_mock.call_args.args[0])
+            self.assertIn("copy", run_mock.call_args.args[0])
+
+
+class FinalRendererTests(unittest.TestCase):
+    def _video_inspection(self, duration=3.0, video_count=1, audio_count=1):
+        return type("StubInspection", (), {
+            "success": True,
+            "metadata": type("StubMetadata", (), {
+                "duration_seconds": duration,
+                "video_stream_count": video_count,
+                "audio_stream_count": audio_count,
+            })(),
+            "error": "",
+        })()
+
+    def _audio_inspection(self, duration=10.0):
+        return type("StubInspection", (), {
+            "success": True,
+            "metadata": type("StubMetadata", (), {"duration_seconds": duration})(),
+            "error": "",
+        })()
+
+    def _successful_ffmpeg(self):
+        return FFmpegResult(True, True, "ffmpeg", 0, "ffmpeg version test", "")
+
+    def _run_render(self, command, **kwargs):
+        Path(command[-1]).write_bytes(b"rendered fixture")
+        return subprocess.CompletedProcess(command, 0, "", "")
+
+    def _media_files(self, directory):
+        video = Path(directory) / "assembled.mp4"
+        music = Path(directory) / "music.mp3"
+        video.write_bytes(b"video fixture")
+        music.write_bytes(b"music fixture")
+        return video, music
+
+    def test_successful_render_and_deterministic_mapping(self):
+        with tempfile.TemporaryDirectory() as directory:
+            video, music = self._media_files(directory)
+            output = Path(directory) / "nested" / "final.mp4"
+            with patch("app.final_renderer.inspect_video_file", side_effect=[self._video_inspection(), self._video_inspection()]), patch(
+                "app.final_renderer.inspect_audio_file", return_value=self._audio_inspection()
+            ), patch("app.final_renderer.run_ffmpeg_version", return_value=self._successful_ffmpeg()), patch(
+                "app.final_renderer.subprocess.run", side_effect=self._run_render
+            ) as run_mock:
+                result = render_final_video(video, music, output)
+
+            self.assertTrue(result.success)
+            self.assertEqual(result.final_duration_seconds, 3.0)
+            command = run_mock.call_args.args[0]
+            self.assertIsInstance(command, list)
+            self.assertEqual(command[command.index("-map") + 1], "0:v:0")
+            second_map = command.index("-map", command.index("-map") + 1)
+            self.assertEqual(command[second_map + 1], "1:a:0")
+            self.assertIn("copy", command)
+            self.assertIn("aac", command)
+            self.assertNotIn("shell", run_mock.call_args.kwargs)
+
+    def test_missing_and_invalid_inputs_are_rejected(self):
+        with tempfile.TemporaryDirectory() as directory:
+            video, music = self._media_files(directory)
+            missing_video = render_final_video(Path(directory) / "missing.mp4", music, Path(directory) / "out.mp4")
+            missing_music = render_final_video(video, Path(directory) / "missing.mp3", Path(directory) / "out.mp4")
+            invalid_path = render_final_video(None, music, Path(directory) / "out.mp4")
+
+        self.assertFalse(missing_video.success)
+        self.assertIn("video file not found", missing_video.error.lower())
+        self.assertFalse(missing_music.success)
+        self.assertIn("music file not found", missing_music.error.lower())
+        self.assertFalse(invalid_path.success)
+        self.assertIn("invalid", invalid_path.error.lower())
+
+    def test_existing_output_and_directory_creation(self):
+        with tempfile.TemporaryDirectory() as directory:
+            video, music = self._media_files(directory)
+            existing = Path(directory) / "existing.mp4"
+            existing.write_bytes(b"existing")
+            existing_result = render_final_video(video, music, existing)
+            output = Path(directory) / "new" / "path" / "final.mp4"
+            with patch("app.final_renderer.inspect_video_file", side_effect=[self._video_inspection(), self._video_inspection()]), patch(
+                "app.final_renderer.inspect_audio_file", return_value=self._audio_inspection()
+            ), patch("app.final_renderer.run_ffmpeg_version", return_value=self._successful_ffmpeg()), patch(
+                "app.final_renderer.subprocess.run", side_effect=self._run_render
+            ):
+                created_result = render_final_video(video, music, output)
+
+            self.assertFalse(existing_result.success)
+            self.assertIn("already exists", existing_result.error.lower())
+            self.assertEqual(existing.read_bytes(), b"existing")
+            self.assertTrue(created_result.success)
+            self.assertTrue(output.is_file())
+
+    def test_ffmpeg_unavailable_and_failure_are_controlled(self):
+        with tempfile.TemporaryDirectory() as directory:
+            video, music = self._media_files(directory)
+            unavailable = FFmpegResult(False, False, None, None, "", "FFmpeg executable not found")
+            with patch("app.final_renderer.inspect_video_file", return_value=self._video_inspection()), patch(
+                "app.final_renderer.inspect_audio_file", return_value=self._audio_inspection()
+            ), patch("app.final_renderer.run_ffmpeg_version", return_value=unavailable):
+                unavailable_result = render_final_video(video, music, Path(directory) / "unavailable.mp4")
+
+            failed_process = subprocess.CompletedProcess(["ffmpeg"], 1, "", "render failed")
+            with patch("app.final_renderer.inspect_video_file", return_value=self._video_inspection()), patch(
+                "app.final_renderer.inspect_audio_file", return_value=self._audio_inspection()
+            ), patch("app.final_renderer.run_ffmpeg_version", return_value=self._successful_ffmpeg()), patch(
+                "app.final_renderer.subprocess.run", return_value=failed_process
+            ):
+                failed_result = render_final_video(video, music, Path(directory) / "failed.mp4")
+
+        self.assertFalse(unavailable_result.success)
+        self.assertIn("not found", unavailable_result.error.lower())
+        self.assertFalse(failed_result.success)
+        self.assertIn("render failed", failed_result.error)
+
+    def test_missing_output_and_failed_probe_are_controlled(self):
+        with tempfile.TemporaryDirectory() as directory:
+            video, music = self._media_files(directory)
+            with patch("app.final_renderer.inspect_video_file", side_effect=[self._video_inspection(), self._video_inspection()]), patch(
+                "app.final_renderer.inspect_audio_file", return_value=self._audio_inspection()
+            ), patch("app.final_renderer.run_ffmpeg_version", return_value=self._successful_ffmpeg()), patch(
+                "app.final_renderer.subprocess.run", return_value=subprocess.CompletedProcess(["ffmpeg"], 0, "", "")
+            ):
+                missing_output = render_final_video(video, music, Path(directory) / "missing.mp4")
+
+            failed_probe = type("StubInspection", (), {"success": False, "metadata": None, "error": "probe failed"})()
+            with patch("app.final_renderer.inspect_video_file", side_effect=[self._video_inspection(), failed_probe]), patch(
+                "app.final_renderer.inspect_audio_file", return_value=self._audio_inspection()
+            ), patch("app.final_renderer.run_ffmpeg_version", return_value=self._successful_ffmpeg()), patch(
+                "app.final_renderer.subprocess.run", side_effect=self._run_render
+            ):
+                probe_failure = render_final_video(video, music, Path(directory) / "probe-failure.mp4")
+
+        self.assertFalse(missing_output.success)
+        self.assertIn("did not create", missing_output.error.lower())
+        self.assertFalse(probe_failure.success)
+        self.assertIn("probe failed", probe_failure.error)
+
+    def test_short_music_and_stream_count_validation(self):
+        with tempfile.TemporaryDirectory() as directory:
+            video, music = self._media_files(directory)
+            with patch("app.final_renderer.inspect_video_file", return_value=self._video_inspection(duration=5.0)), patch(
+                "app.final_renderer.inspect_audio_file", return_value=self._audio_inspection(duration=2.0)
+            ):
+                short_music = render_final_video(video, music, Path(directory) / "short.mp4")
+
+            with patch("app.final_renderer.inspect_video_file", side_effect=[self._video_inspection(), self._video_inspection(video_count=2)]), patch(
+                "app.final_renderer.inspect_audio_file", return_value=self._audio_inspection()
+            ), patch("app.final_renderer.run_ffmpeg_version", return_value=self._successful_ffmpeg()), patch(
+                "app.final_renderer.subprocess.run", side_effect=self._run_render
+            ):
+                bad_streams = render_final_video(video, music, Path(directory) / "bad-streams.mp4")
+
+        self.assertFalse(short_music.success)
+        self.assertIn("shorter", short_music.error.lower())
+        self.assertFalse(bad_streams.success)
+        self.assertIn("exactly one video", bad_streams.error.lower())
 
 
 class BeatTimelineTests(unittest.TestCase):

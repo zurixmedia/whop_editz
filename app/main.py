@@ -5,8 +5,9 @@ from audio_inspector import inspect_audio_file
 from batch_extractor import extract_plan_clips
 from beat_detector import analyze_beats
 from beat_timeline import build_beat_timeline, get_beat_intervals
-from clip_extractor import extract_clip
+from clip_assembler import assemble_clips
 from edit_plan import EditPlan, build_edit_plan
+from final_renderer import render_final_video
 from ffmpeg import run_ffmpeg_version
 from timeline_alignment import align_beats_to_video
 from video_inspector import inspect_video_file
@@ -125,15 +126,6 @@ def main():
                             f"Segment {segment.index}: {segment.start_seconds:.2f}s -> "
                             f"{segment.end_seconds:.2f}s ({segment.duration_seconds:.2f}s)"
                         )
-                    first_segment = edit_plan.segments[0]
-                    with tempfile.TemporaryDirectory(prefix="whop_clip_") as temporary_directory:
-                        clip_output = Path(temporary_directory) / "first_segment.mp4"
-                        extraction = extract_clip(video_path, first_segment, clip_output)
-                        if extraction.success:
-                            print(f"First clip extraction: OK ({extraction.output_file})")
-                        else:
-                            print(f"First clip extraction failed: {extraction.error}")
-
                     batch_plan = EditPlan(
                         video_file=edit_plan.video_file,
                         duration_seconds=edit_plan.duration_seconds,
@@ -147,6 +139,30 @@ def main():
                         print(f"Failed: {batch_result.failed_count}")
                         for clip in batch_result.clips:
                             print(f"  {Path(clip.output_file).name}: {clip.duration_seconds:.4f}s")
+                        if batch_result.success:
+                            assembly_output = Path(temporary_directory) / "assembled.mp4"
+                            assembly_result = assemble_clips(
+                                [clip.output_file for clip in batch_result.clips],
+                                assembly_output,
+                            )
+                            print("Assembly: OK" if assembly_result.success else "Assembly: FAILED")
+                            print(f"Input clips: {assembly_result.input_count}")
+                            print(f"Output: {assembly_result.output_file}")
+                            print(f"Duration: {assembly_result.assembled_duration_seconds:.4f}s")
+                            if assembly_result.error:
+                                print(f"Assembly error: {assembly_result.error}")
+                            if assembly_result.success:
+                                final_output = Path(temporary_directory) / "final.mp4"
+                                final_result = render_final_video(
+                                    assembly_result.output_file,
+                                    audio_path,
+                                    final_output,
+                                )
+                                print("Final render: OK" if final_result.success else "Final render: FAILED")
+                                print(f"Output: {final_result.output_file}")
+                                print(f"Duration: {final_result.final_duration_seconds:.4f}s")
+                                if final_result.error:
+                                    print(f"Final render error: {final_result.error}")
     else:
         print(f"Video inspection failed: {video_inspection.error}")
 

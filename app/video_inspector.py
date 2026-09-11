@@ -20,6 +20,8 @@ class VideoMetadata:
     video_codec: str | None
     pixel_format: str | None
     has_audio: bool
+    video_stream_count: int = 1
+    audio_stream_count: int = 0
 
 
 @dataclass
@@ -136,6 +138,8 @@ def inspect_video_file(
         or video_stream.get("frame_rate")
     )
     has_audio = any(stream.get("codec_type") == "audio" for stream in streams)
+    video_stream_count = sum(stream.get("codec_type") == "video" for stream in streams)
+    audio_stream_count = sum(stream.get("codec_type") == "audio" for stream in streams)
 
     metadata = VideoMetadata(
         filename=file_path.name,
@@ -147,6 +151,8 @@ def inspect_video_file(
         video_codec=video_stream.get("codec_name"),
         pixel_format=video_stream.get("pix_fmt"),
         has_audio=has_audio,
+        video_stream_count=video_stream_count,
+        audio_stream_count=audio_stream_count,
     )
 
     return VideoInspectionResult(
