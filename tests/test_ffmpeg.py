@@ -16,6 +16,8 @@ from app.timeline_alignment import align_beats_to_video
 from app.edit_plan import build_edit_plan
 from app.edit_plan import EditSegment
 from app.clip_extractor import extract_clip
+from app.edit_plan import EditPlan
+from app.batch_extractor import extract_plan_clips
 
 
 AUDIO_PATH = Path(__file__).resolve().parent.parent / "assets" / "audio" / "dreams.mp3"
@@ -784,6 +786,141 @@ class ClipExtractionTests(unittest.TestCase):
 
         self.assertTrue(result.success)
         self.assertEqual((segment.index, segment.start_seconds, segment.end_seconds, segment.duration_seconds), original)
+
+
+class BatchExtractionTests(unittest.TestCase):
+    def _plan(self):
+        segments = [
+            EditSegment(0, 0.0, 1.0, 1.0),
+            EditSegment(1, 1.0, 2.5, 1.5),
+            EditSegment(2, 2.5, 4.0, 1.5),
+        ]
+        return EditPlan("source.mp4", 4.0, segments)
+
+    def _successful_clip(self, source, segment, output):
+        Path(output).write_bytes(b"clip fixture")
+        return type("StubClipResult", (), {
+            "success": True,
+            "output_file": str(output),
+            "error": None,
+        })()
+
+    def test_valid_batch_extraction_and_predictable_order(self):
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory) / "source.mp4"
+            source.write_bytes(b"source fixture")
+            output_directory = Path(directory) / "clips"
+
+            with patch("app.batch_extractor.extract_clip", side_effect=self._successful_clip) as extract_mock:
+                result = extract_plan_clips(source, self._plan(), output_directory)
+
+            self.assertTrue(result.success)
+            self.assertEqual(result.requested_count, 3)
+            self.assertEqual(result.successful_count, 3)
+            self.assertEqual(result.failed_count, 0)
+            self.assertEqual(
+                [Path(call.args[2]).name for call in extract_mock.call_args_list],
+                ["clip_000.mp4", "clip_001.mp4", "clip_002.mp4"],
+            )
+            self.assertEqual([call.args[1] for call in extract_mock.call_args_list], self._plan().segments)
+
+    def test_output_directory_is_created(self):
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory) / "source.mp4"
+            source.write_bytes(b"source fixture")
+            output_directory = Path(directory) / "nested" / "clips"
+
+            with patch("app.batch_extractor.extract_clip", side_effect=self._successful_clip):
+                result = extract_plan_clips(source, self._plan(), output_directory)
+
+            self.assertTrue(result.success)
+            self.assertTrue(output_directory.is_dir())
+
+    def test_batch_continues_after_individual_failure(self):
+        def extract_with_failure(source, segment, output):
+            if segment.index == 1:
+                return type("StubClipResult", (), {
+                    "success": False,
+                    "output_file": str(output),
+                    "error": "planned failure",
+                })()
+            return self._successful_clip(source, segment, output)
+
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory) / "source.mp4"
+            source.write_bytes(b"source fixture")
+
+            with patch("app.batch_extractor.extract_clip", side_effect=extract_with_failure) as extract_mock:
+                result = extract_plan_clips(source, self._plan(), Path(directory) / "clips")
+
+            self.assertFalse(result.success)
+            self.assertEqual(result.requested_count, 3)
+            self.assertEqual(result.successful_count, 2)
+            self.assertEqual(result.failed_count, 1)
+            self.assertEqual(result.clips[1].error, "planned failure")
+            self.assertEqual(extract_mock.call_count, 3)
+
+    def test_existing_output_files_are_recorded_as_failures(self):
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory) / "source.mp4"
+            source.write_bytes(b"source fixture")
+            output_directory = Path(directory) / "clips"
+            output_directory.mkdir()
+            existing = output_directory / "clip_001.mp4"
+            existing.write_bytes(b"existing")
+
+            def extract_with_existing_check(source_path, segment, output_path):
+                if Path(output_path).exists():
+                    return type("StubClipResult", (), {
+                        "success": False,
+                        "output_file": str(output_path),
+                        "error": "Output file already exists",
+                    })()
+                return self._successful_clip(source_path, segment, output_path)
+
+            with patch("app.batch_extractor.extract_clip", side_effect=extract_with_existing_check) as extract_mock:
+                result = extract_plan_clips(source, self._plan(), output_directory)
+
+            self.assertFalse(result.success)
+            self.assertEqual(result.successful_count, 2)
+            self.assertEqual(result.failed_count, 1)
+            self.assertIn("already exists", result.clips[1].error)
+            self.assertEqual(existing.read_bytes(), b"existing")
+            self.assertEqual(extract_mock.call_count, 3)
+
+    def test_empty_plan_and_missing_source_are_rejected(self):
+        empty_plan = EditPlan("source.mp4", 0.0, [])
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory) / "source.mp4"
+            source.write_bytes(b"source fixture")
+            missing_source_result = extract_plan_clips(
+                Path(directory) / "missing.mp4",
+                self._plan(),
+                Path(directory) / "clips",
+            )
+            empty_plan_result = extract_plan_clips(
+                source,
+                empty_plan,
+                Path(directory) / "clips",
+            )
+
+        self.assertFalse(missing_source_result.success)
+        self.assertIn("not found", missing_source_result.error.lower())
+        self.assertFalse(empty_plan_result.success)
+        self.assertIn("no segments", empty_plan_result.error.lower())
+
+    def test_plan_and_segments_remain_unchanged(self):
+        plan = self._plan()
+        original_plan = (plan.video_file, plan.duration_seconds, list(plan.segments))
+
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory) / "source.mp4"
+            source.write_bytes(b"source fixture")
+            with patch("app.batch_extractor.extract_clip", side_effect=self._successful_clip):
+                result = extract_plan_clips(source, plan, Path(directory) / "clips")
+
+        self.assertTrue(result.success)
+        self.assertEqual((plan.video_file, plan.duration_seconds, plan.segments), original_plan)
 
 
 class BeatTimelineTests(unittest.TestCase):

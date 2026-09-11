@@ -2,10 +2,11 @@ from pathlib import Path
 import tempfile
 
 from audio_inspector import inspect_audio_file
+from batch_extractor import extract_plan_clips
 from beat_detector import analyze_beats
 from beat_timeline import build_beat_timeline, get_beat_intervals
 from clip_extractor import extract_clip
-from edit_plan import build_edit_plan
+from edit_plan import EditPlan, build_edit_plan
 from ffmpeg import run_ffmpeg_version
 from timeline_alignment import align_beats_to_video
 from video_inspector import inspect_video_file
@@ -132,6 +133,20 @@ def main():
                             print(f"First clip extraction: OK ({extraction.output_file})")
                         else:
                             print(f"First clip extraction failed: {extraction.error}")
+
+                    batch_plan = EditPlan(
+                        video_file=edit_plan.video_file,
+                        duration_seconds=edit_plan.duration_seconds,
+                        segments=edit_plan.segments[:5],
+                    )
+                    with tempfile.TemporaryDirectory(prefix="whop_batch_") as temporary_directory:
+                        batch_result = extract_plan_clips(video_path, batch_plan, temporary_directory)
+                        print("Batch extraction: OK" if batch_result.success else "Batch extraction: FAILED")
+                        print(f"Requested: {batch_result.requested_count}")
+                        print(f"Successful: {batch_result.successful_count}")
+                        print(f"Failed: {batch_result.failed_count}")
+                        for clip in batch_result.clips:
+                            print(f"  {Path(clip.output_file).name}: {clip.duration_seconds:.4f}s")
     else:
         print(f"Video inspection failed: {video_inspection.error}")
 
