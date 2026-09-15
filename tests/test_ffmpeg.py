@@ -223,6 +223,24 @@ class VideoDecodeValidationTests(unittest.TestCase):
         self.assertFalse(result.ffmpeg_available)
         self.assertIn("not found", result.error.lower())
 
+    def test_successful_ffmpeg_without_reported_frames_fails(self):
+        with tempfile.NamedTemporaryFile(suffix=".mp4") as temporary_file:
+            with patch("app.video_inspector.shutil.which", return_value="ffmpeg.exe"):
+                with patch(
+                    "app.video_inspector.subprocess.run",
+                    return_value=subprocess.CompletedProcess(
+                        args=["ffmpeg.exe"],
+                        returncode=0,
+                        stdout="progress=end\n",
+                        stderr="",
+                    ),
+                ):
+                    result = validate_video_decodes(temporary_file.name)
+
+        self.assertFalse(result.success)
+        self.assertIsNone(result.decoded_frames)
+        self.assertIn("did not report", result.error.lower())
+
     def test_invalid_video_decode_fails(self):
         with tempfile.NamedTemporaryFile(suffix=".mp4", delete=False) as temporary_file:
             temporary_file.write(b"not a valid video file")
@@ -715,8 +733,8 @@ class ClipExtractionTests(unittest.TestCase):
         return source
 
     def _create_output_on_run(self, command, **kwargs):
-        if command[-1] == "-":
-            return subprocess.CompletedProcess(command, 0, "", "")
+        if "-progress" in command:
+            return subprocess.CompletedProcess(command, 0, "frame=1\nprogress=end\n", "")
         Path(command[-1]).write_bytes(b"extracted fixture")
         return subprocess.CompletedProcess(command, 0, "", "")
 
@@ -991,8 +1009,8 @@ class ClipAssemblyTests(unittest.TestCase):
         })()
 
     def _run_assembly(self, command, **kwargs):
-        if command[-1] == "-":
-            return subprocess.CompletedProcess(command, 0, "", "")
+        if "-progress" in command:
+            return subprocess.CompletedProcess(command, 0, "frame=1\nprogress=end\n", "")
         output_path = Path(command[-1])
         output_path.write_bytes(b"assembled fixture")
         self.manifest = Path(command[command.index("-i") + 1]).read_text(encoding="utf-8")
@@ -1113,8 +1131,8 @@ class FinalRendererTests(unittest.TestCase):
         return FFmpegResult(True, True, "ffmpeg", 0, "ffmpeg version test", "")
 
     def _run_render(self, command, **kwargs):
-        if command[-1] == "-":
-            return subprocess.CompletedProcess(command, 0, "", "")
+        if "-progress" in command:
+            return subprocess.CompletedProcess(command, 0, "frame=1\nprogress=end\n", "")
         Path(command[-1]).write_bytes(b"rendered fixture")
         return subprocess.CompletedProcess(command, 0, "", "")
 
@@ -1213,7 +1231,9 @@ class FinalRendererTests(unittest.TestCase):
             with patch("app.final_renderer.inspect_video_file", side_effect=[self._video_inspection(), self._video_inspection()]), patch(
                 "app.final_renderer.inspect_audio_file", return_value=self._audio_inspection()
             ), patch("app.final_renderer.run_ffmpeg_version", return_value=self._successful_ffmpeg()), patch(
-                "app.final_renderer.subprocess.run", return_value=subprocess.CompletedProcess(["ffmpeg"], 0, "", "")
+                "app.final_renderer.subprocess.run", return_value=subprocess.CompletedProcess(
+                    ["ffmpeg"], 0, "frame=1\nprogress=end\n", ""
+                )
             ):
                 missing_output = render_final_video(video, music, Path(directory) / "missing.mp4")
 

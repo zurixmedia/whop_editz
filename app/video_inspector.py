@@ -210,11 +210,14 @@ def validate_video_decodes(
         ffmpeg_path,
         "-hide_banner",
         "-loglevel",
-        "info",
+        "warning",
         "-i",
         str(file_path),
         "-map",
         "0:v:0",
+        "-an",
+        "-progress",
+        "pipe:1",
         "-f",
         "null",
         "-",
@@ -236,6 +239,15 @@ def validate_video_decodes(
             decoded_frames=None,
             error=f"FFmpeg executable could not be started: {ffmpeg_path}",
         )
+    except (OSError, subprocess.SubprocessError) as error:
+        return VideoDecodeValidationResult(
+            success=False,
+            video_file=str(file_path),
+            ffmpeg_available=True,
+            video_file_found=True,
+            decoded_frames=None,
+            error=f"FFmpeg decode process failed: {error}",
+        )
 
     stderr = completed_process.stderr.strip()
     stdout = completed_process.stdout.strip()
@@ -253,7 +265,7 @@ def validate_video_decodes(
             error=f"Video decode failed: {error_message}",
         )
 
-    if decoded_frames is not None and decoded_frames <= 0:
+    if decoded_frames is None or decoded_frames <= 0:
         return VideoDecodeValidationResult(
             success=False,
             video_file=str(file_path),
@@ -261,7 +273,7 @@ def validate_video_decodes(
             video_file_found=True,
             decoded_frames=decoded_frames,
             error=(
-                "Video decode failed: FFmpeg reported success but did not decode any frames from "
+                "Video decode failed: FFmpeg reported success but did not report any decoded frames from "
                 f"{file_path}."
             ),
         )
@@ -272,7 +284,7 @@ def validate_video_decodes(
         ffmpeg_available=True,
         video_file_found=True,
         decoded_frames=decoded_frames,
-        error=f"Video decoded successfully: {decoded_frames or 'unknown'} frames were produced.",
+        error=f"Video decoded successfully: {decoded_frames} frames were produced.",
     )
 
 
